@@ -168,7 +168,8 @@ class Repo:
         source = self.read(TEST_RUNNER)
         units = re.search(r"all_units=\(([^)]*)\)", source)
         names = set(units.group(1).split()) if units else set()
-        labels = re.findall(r"^\s+([a-z][a-z0-9|-]*)\)", source, re.M)
+        parser = re.search(r'case "\$arg" in\n(.*?)\n\s*esac', source, re.S)
+        labels = re.findall(r"^\s+([a-z][a-z0-9|-]*)\)", parser.group(1), re.M) if parser else []
         for label in labels:
             names.update(label.split("|"))
         return names
