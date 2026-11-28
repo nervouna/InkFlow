@@ -34,15 +34,15 @@ SKILL_MAX_LINES = 80
 DESCRIPTION_MAX = 300
 ENTRY_MAX_LINES = 150
 ENTRY_BUDGETS = {
-    ".github/pull_request_template.md": 20,
-    "Core/Portable/README.md": 77,
-    "docs/architecture.md": 116,
-    "docs/comment-cleanup.md": 34,
-    "docs/input-quality-metrics.md": 287,
-    "docs/portable-core-migration.md": 97,
-    "macOS/DEBUGGING.md": 113,
-    "macOS/DEVELOPMENT.md": 92,
-    "macOS/TESTING.md": 63,
+    ".github/pull_request_template.md": 19,
+    "Core/Portable/README.md": 70,
+    "docs/architecture.md": 106,
+    "docs/comment-cleanup.md": 31,
+    "docs/input-quality-metrics.md": 261,
+    "docs/portable-core-migration.md": 89,
+    "macOS/DEBUGGING.md": 103,
+    "macOS/DEVELOPMENT.md": 84,
+    "macOS/TESTING.md": 58,
 }
 VERSION = re.compile(r"\b(?:ABI version\s+\d|schema v\d)", re.I)
 C_HEADER = "Core/Portable/include/inkflow_rime.h"
