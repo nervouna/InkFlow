@@ -27,7 +27,7 @@ PATH_TRAILING = ".,;:)"
 ROOT_DOCS = ("README.md", "AGENTS.md")
 ORPHAN_ALLOWED = {
     "macOS/Design/AppIcon/README.md": "describes the icon source files in its own folder; no doc needs to cite them",
-    "macOS/Design/MenuIcon/README.md": "describes the menu icon source files in its own folder; no doc needs to cite them",
+    "macOS/Design/MenuIcon/README.md": "describes the menu icon source files beside it; no doc needs to cite them",
 }
 AGENTS_MAX_LINES = 60
 SKILL_MAX_LINES = 80
