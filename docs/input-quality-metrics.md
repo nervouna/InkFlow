@@ -22,7 +22,7 @@ Design rules:
 
 - **Metric.** R1, R3 and R-paged (section 5) over Chinese decisions, `top1_selected`, `top3_selected` and `paged_selected` over `known_rank`, read from the `chinese` series of `trend --days 28`. Every rate is reported with its 95% Wilson score interval over the 28-day rolling window. A wrong first choice accepted with Space is invisible to them; replay leaves out or relabels such a choice when the user reverted it at once (`replay-cases` in the [query contract](../.agents/skills/inkflow-quality-analysis/references/query-contract.md)).
 - **Target band (adopted 2026-10-20).** 28-day rolling Chinese top-1 at least 95.5% with the Wilson lower bound at least 95.0%; top-3 at least 99.0%; paged selections at most 0.4% of known-rank decisions; by selected length, 1-char at least 93%, 2-char at least 96.5%, 3+ chars at least 99%. The target and PR acceptance are judged per bucket, not on the aggregate: a change that lifts the aggregate while a bucket stays below its line does not meet the target. Reference point when adopted: 94.37% [93.89, 94.82] aggregate, 1-char 90.61%, 2-char 95.02%, 3-char 97.92%.
-- **Stable** means two non-overlapping 28-day windows whose Wilson 95% lower bound is at or above the target line, for the aggregate and for every bucket. That needs 56 days of records written by schema v4 or later, in either text mode. Local retention is 28 days and
+- **Stable** means two non-overlapping 28-day windows whose Wilson 95% lower bound is at or above the target line, for the aggregate and for every bucket. That needs 56 days of records that carry the selected character count, in either text mode. Local retention is 28 days and
   weekly export files are deleted after 35 days, each covering at most 14 days, so keep an earlier export and read it
   with `--exports-only` to assemble the second 28-day window.
 - **Raising the bar.** The aggregate target moves to 96.5% only after two non-overlapping 28-day windows with the lower bound at least 96.0% and the 1-char bucket at least 94%. 97% is the long-term goal, not a near-term acceptance line. It is adopted only after a paired replay arm (list or engine mode) holds at least 97% across two such windows.
@@ -215,7 +215,7 @@ Protocol:
 - **Learning schedule.** Per sample: observe cold, select the target `k` times for `k` in 1, 2, 5, observe after
   each, type `M` unrelated samples, observe again. This yields L-cold, and over the whole corpus ER between the cold
   and trained arms.
-- **Other input methods.** The same corpus and policy driven black-box through the application (type into a plain
+- **Other input methods.** The same corpus and policy driven black-box through the application ([benchmark driver](../macOS/Experiments/BlackBoxBenchmark/README.md); type into a plain
   text view, Space, read back): only R1 on T0, R-sent, R-char and E-kspc are observable without reading their
   candidate panel; R3 and R-paged only where the panel can be read. Fresh profile, cloud features off, version and
   date recorded. Published third-party comparisons of this shape exist (sentence accuracy and edit-distance

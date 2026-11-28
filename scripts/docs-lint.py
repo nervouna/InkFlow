@@ -24,6 +24,32 @@ UNIT_TOKEN = re.compile(r"^(?:--[\w-]+|[a-z][a-z0-9-]*)$")
 SEPARATORS = re.compile(r"[|;&<>#]")
 PATH_SKIP = ("*", "<", "{", "$", "...", "X.Y.Z")
 PATH_TRAILING = ".,;:)"
+ROOT_DOCS = ("README.md", "AGENTS.md")
+ORPHAN_ALLOWED = {
+    "macOS/Design/AppIcon/README.md": "describes the icon source files in its own folder; no doc needs to cite them",
+    "macOS/Design/MenuIcon/README.md": "describes the menu icon source files in its own folder; no doc needs to cite them",
+}
+AGENTS_MAX_LINES = 60
+SKILL_MAX_LINES = 80
+DESCRIPTION_MAX = 300
+ENTRY_MAX_LINES = 150
+ENTRY_BUDGETS = {
+    ".github/pull_request_template.md": 20,
+    "Core/Portable/README.md": 77,
+    "docs/architecture.md": 116,
+    "docs/comment-cleanup.md": 34,
+    "docs/input-quality-metrics.md": 287,
+    "docs/portable-core-migration.md": 97,
+    "macOS/DEBUGGING.md": 113,
+    "macOS/DEVELOPMENT.md": 92,
+    "macOS/TESTING.md": 63,
+}
+VERSION = re.compile(r"\b(?:ABI version\s+\d|schema v\d)", re.I)
+C_HEADER = "Core/Portable/include/inkflow_rime.h"
+C_SYMBOL = re.compile(r"\b(?:ifr|IFR)_\w*")
+SWIFT_TYPE = re.compile(r"^(IF[A-Z][A-Za-z0-9]+)(?:\.(\w+))?(?:\(.*\))?$")
+SWIFT_IDENTIFIER = re.compile(r"\bIF[A-Z][A-Za-z0-9]+\b")
+SWIFT_DECLARATION = re.compile(r"\b(?:func|var|let|case)\s+((?:`?\w+`?\s*,\s*)*`?\w+`?)")
 
 
 def git_files(root):
@@ -148,7 +174,7 @@ class Repo:
         return names
 
 
-def check_links(repo, path, text):
+def link_targets(path, text):
     directory = posixpath.dirname(path)
     targets = []
     for number, line in prose_lines(text):
@@ -167,6 +193,11 @@ def check_links(repo, path, text):
             resolved = posixpath.normpath(base.lstrip("/"))
         else:
             resolved = posixpath.normpath(posixpath.join(directory, base))
+        yield number, target, resolved, fragment
+
+
+def check_links(repo, path, text):
+    for number, target, resolved, fragment in link_targets(path, text):
         if resolved.startswith("../") or resolved == "..":
             repo.report(path, number, "links", f"link leaves the repository: {target}")
             continue
@@ -258,20 +289,96 @@ def check_skill(repo, path, text):
         repo.report(path, 1, "skills", f"description {problem}")
     elif not description:
         repo.report(path, 1, "skills", "description is empty")
-    elif len(description) > 1024:
-        repo.report(path, 1, "skills", f"description has {len(description)} characters, over 1024")
+    elif len(description) > DESCRIPTION_MAX:
+        repo.report(path, 1, "skills", f"description has {len(description)} characters, over {DESCRIPTION_MAX}")
+
+
+def check_orphans(repo):
+    documents = {path for path in repo.files if is_linted_markdown(path)}
+    reached = {path for path in documents if path in ROOT_DOCS or SKILL.match(path)}
+    queue = sorted(reached)
+    while queue:
+        path = queue.pop()
+        for _, _, resolved, _ in link_targets(path, repo.read(path)):
+            if resolved in documents and resolved not in reached:
+                reached.add(resolved)
+                queue.append(resolved)
+    for path in sorted(documents - reached - set(ORPHAN_ALLOWED)):
+        repo.report(path, 1, "orphans", "no link from README.md, AGENTS.md or a SKILL.md reaches this document")
+
+
+def check_budgets(repo):
+    lines = lambda path: len(repo.read(path).splitlines())
+    if "AGENTS.md" in repo.files and lines("AGENTS.md") > AGENTS_MAX_LINES:
+        repo.report("AGENTS.md", 1, "budgets", f"{lines('AGENTS.md')} lines, over {AGENTS_MAX_LINES}")
+    for path in sorted(repo.files):
+        if SKILL.match(path) and lines(path) > SKILL_MAX_LINES:
+            repo.report(path, 1, "budgets", f"{lines(path)} lines, over {SKILL_MAX_LINES}")
+    if "AGENTS.md" not in repo.files:
+        return
+    entries = {resolved for _, _, resolved, _ in link_targets("AGENTS.md", repo.read("AGENTS.md"))}
+    for path in sorted(entries & repo.files):
+        if not is_linted_markdown(path) or path == "AGENTS.md" or SKILL.match(path):
+            continue
+        budget = ENTRY_BUDGETS.get(path, ENTRY_MAX_LINES)
+        if lines(path) > budget:
+            repo.report(path, 1, "budgets", f"{lines(path)} lines, over the entry budget of {budget}")
+
+
+def check_versions(repo, path, text):
+    for number, line, fenced in scan(text):
+        match = None if fenced else VERSION.search(line)
+        if match:
+            repo.report(path, number, "versions", f"hard-coded version '{match.group(0)}'; name the code constant")
+
+
+def swift_names(repo):
+    types = set()
+    members = set()
+    for path in repo.files:
+        if path.endswith(".swift"):
+            source = repo.read(path)
+            types.update(SWIFT_IDENTIFIER.findall(source))
+            for match in SWIFT_DECLARATION.finditer(source):
+                members.update(name.strip("`") for name in re.split(r"\s*,\s*", match.group(1)))
+    return types, members
+
+
+def check_symbols(repo, path, text, swift, c_symbols):
+    types, members = swift
+    for number, line, _ in scan(text):
+        for token in C_SYMBOL.findall(line):
+            if c_symbols is not None and not token.endswith("_") and token not in c_symbols:
+                repo.report(path, number, "symbols", f"{token} is not in {C_HEADER}")
+    for number, line, fenced in scan(text):
+        if fenced:
+            continue
+        for match in CODE_SPAN.finditer(line):
+            symbol = SWIFT_TYPE.match(match.group(2).strip())
+            if not symbol:
+                continue
+            if symbol.group(1) not in types:
+                repo.report(path, number, "symbols", f"{symbol.group(1)} is not in any Swift source")
+            elif symbol.group(2) and symbol.group(2) not in members:
+                repo.report(path, number, "symbols", f"no Swift member {symbol.group(1)}.{symbol.group(2)}")
 
 
 def lint(root, paths):
     repo = Repo(root, paths)
+    swift = swift_names(repo)
+    c_symbols = set(C_SYMBOL.findall(repo.read(C_HEADER))) if C_HEADER in repo.files else None
     for path in sorted(repo.files):
         if is_linted_markdown(path):
             text = repo.read(path)
             check_links(repo, path, text)
             check_paths(repo, path, text)
             check_commands(repo, path, text)
+            check_versions(repo, path, text)
+            check_symbols(repo, path, text, swift, c_symbols)
         if SKILL.match(path):
             check_skill(repo, path, repo.read(path))
+    check_orphans(repo)
+    check_budgets(repo)
     return repo.problems
 
 
