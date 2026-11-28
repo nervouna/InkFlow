@@ -30,8 +30,8 @@ database or empty filter result, exits 0. Help is available at each command.
   `top1_wilson_high` and so on; null when the rate is null), `paged_selected` and `paged_rate`
   (known-rank decisions whose snapshot `page` is above 0, over `known_rank`), and
   `by_selection_length`: the same counters, rates and intervals for selected texts of 1, 2 and
-  3 or more characters (Unicode scalar values), in either text mode. A decision written by schema v4
-  or later has `selected_character_count`; an older text-mode decision falls back to the length of
+  3 or more characters (Unicode scalar values), in either text mode. A decision that carries
+  `selected_character_count` uses it; an older text-mode decision falls back to the length of
   its selected text. `length_unavailable` counts the known-rank decisions with no length (an older
   text-free decision, or a zero count) beside the buckets, so the bucket `known_rank` values plus
   `length_unavailable` equal `known_rank`. `text_free` counts the known-rank text-free decisions.
@@ -215,7 +215,8 @@ evidence. The AI sample expiry policy does not change ordinary quality retention
 
 ## Storage and record format
 
-Schema v4 has application ID `0x49465131` (IFQ1). The query requires v4, checks the
+The schema version is `QualityLimits.databaseSchemaVersion` in `Core/Sources/InkFlowRime/QualityRecords.swift`,
+and the application ID is `0x49465131` (IFQ1). The query requires both, checks the
 identity, required columns and exact six table names, and accepts measurement
 cohorts distinguished by their persisted fingerprints. The writer owns migration; the query never creates or migrates a database.
 The character counts `commits.character_count` and `candidate_decisions.selected_character_count` are Unicode

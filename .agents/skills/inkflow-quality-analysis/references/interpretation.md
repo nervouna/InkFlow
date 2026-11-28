@@ -213,7 +213,7 @@ raw input, input before deletion, candidate text, chosen text and preceding cont
 carries `textCaptured: false`.
 
 - `trend`, `summary` and `timing` work unchanged: Top1 match uses the chosen display rank, and the selected-length
-  buckets use the kept counts of records written by schema v4, so only older text-free records land in
+  buckets use the kept selected character counts, so only older text-free records land in
   `length_unavailable`.
 - `ranking-issues` and the text fields of `inspect` only cover records saved while 「同时保存输入文本」 was on.
   `coverage.text_free` counts the excluded decisions.
