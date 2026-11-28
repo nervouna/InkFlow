@@ -56,12 +56,12 @@ and [application contracts](../macOS/Docs/ApplicationContracts.md) describe each
   memories go through `channel.with_memory`, which disconnects them under `pcall`.
 - A `macOS/scripts/test-*.sh` that no `test.sh` unit reaches and `manual_harnesses` in `test.sh` does not list.
 
-- `scripts/docs-lint.py` fails on a broken documentation link or anchor, a command, flag or test unit that names no
-  script, and a skill whose `name` or `description` front matter is wrong.
+- `scripts/docs-lint.py` fails on a broken link, anchor, path, command, flag or test unit, wrong skill front matter,
+  an orphan doc, a hard-coded ABI or schema version, an unknown `ifr_*` or `IF…` symbol, and a doc over its line
+  budget. An entry budget is its doc's size when set: lower it when the doc shrinks; raising it needs the owner.
 - `scripts/style-lint.py` fails on added or edited lines over 120 columns, with more than one statement, or, in shell
   tests, with an assertion outside the forms in [TESTING.md](../macOS/TESTING.md#shell-test-assertions).
-- `RUSTFLAGS="-D warnings"` in `Core/Portable/test.sh` and `Core/Portable/dictionary/test.sh` turns Rust warnings
-  into errors.
+- `RUSTFLAGS="-D warnings"` in both `Core/Portable` test scripts turns Rust warnings into errors.
 - `scripts/pr-body-check.sh` fails a pull request whose body has no `Fixes #N`, `Closes #N` or `Refs #N`.
 - `scripts/comment-lint.py` rejects new code comments ([comment cleanup](comment-cleanup.md)).
 
