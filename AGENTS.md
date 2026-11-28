@@ -44,6 +44,6 @@ Develop InkFlow toward the fastest and most intelligent IME. Use these goals to 
 - Use `.worktrees/<name>/` for extra worktrees and run commands in the intended worktree. Stage files by name so
   untracked tool output stays out of commits.
 - The Main Required Checks ruleset requires six CI checks on `main`. Repository admins can bypass it.
-  Enable auto-merge with a merge commit after opening a PR. Check the run for its result.
+  Merge with a merge commit after review, once the checks pass.
 - GitHub Issues hold the roadmap. Use `Fixes #N` if the PR completes the issue and `Refs #N` otherwise.
   Let GitHub move the Project item automatically.
