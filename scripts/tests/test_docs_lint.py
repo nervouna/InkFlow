@@ -16,6 +16,9 @@ case "$arg" in
   quick) requested+='alpha ' ;;
   all) requested+='x' ;;
 esac
+case "$1" in
+  internal) ;;
+esac
 echo --help
 """
 TOOL_SH = "while [[ $# -gt 0 ]]; do case $1 in --known) ;; esac; done\n"
@@ -138,10 +141,10 @@ class UnitTests(unittest.TestCase):
         files = {
             "macOS/scripts/test.sh": TEST_SH,
             "macOS/T.md": "`bash macOS/scripts/test.sh alpha delta`\n`test.sh --gone`\n"
-            "```sh\nbash macOS/scripts/test.sh epsilon\n```\n",
+            "```sh\nbash macOS/scripts/test.sh epsilon internal\n```\n",
         }
         problems = lint(files)
-        self.assertEqual(len(problems), 3)
+        self.assertEqual(len(problems), 4)
         self.assertEqual(checks(problems), ["units"])
 
 
