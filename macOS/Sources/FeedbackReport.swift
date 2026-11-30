@@ -18,28 +18,6 @@ struct FeedbackMetadata: Equatable, Sendable {
     }
 }
 
-enum FeedbackSecureInput: Equatable, Sendable {
-    case off
-    case on(pid: pid_t?, application: String?)
-
-    var summary: String {
-        switch self {
-        case .off: "关闭"
-        case .on(let pid?, let application): "开启（\(application ?? "未知进程")，PID \(pid)）"
-        case .on(nil, _): "开启（占用进程未知）"
-        }
-    }
-
-    static func read() -> Self {
-        guard IsSecureEventInputEnabled() else { return .off }
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        guard let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value else {
-            return .on(pid: nil, application: nil)
-        }
-        return .on(pid: pid, application: NSRunningApplication(processIdentifier: pid)?.localizedName)
-    }
-}
-
 struct FeedbackReportResult: Sendable {
     let url: URL
     let notice: String?
@@ -99,7 +77,7 @@ enum FeedbackLogError: LocalizedError {
 struct FeedbackReporter: Sendable {
     typealias LogCollection = @Sendable () async throws -> String
     typealias URLOpener = @MainActor @Sendable (URL) -> Bool
-    typealias SecureInputReader = @Sendable () -> FeedbackSecureInput
+    typealias SecureInputReader = @Sendable () -> Bool
 
     private static let issueTitle = "墨流问题反馈"
     private static let truncationMarker = "日志已截断，只保留最新内容。"
@@ -110,7 +88,7 @@ struct FeedbackReporter: Sendable {
     private let readSecureInput: SecureInputReader
 
     init(metadata: FeedbackMetadata, maximumURLLength: Int = 8_000,
-         readSecureInput: @escaping SecureInputReader = { FeedbackSecureInput.read() },
+         readSecureInput: @escaping SecureInputReader = { IsSecureEventInputEnabled() },
          collectLogs: @escaping LogCollection, openURL: @escaping URLOpener) {
         self.metadata = metadata
         self.maximumURLLength = max(maximumURLLength, 1_000)
@@ -144,7 +122,7 @@ struct FeedbackReporter: Sendable {
         openURL(report.url)
     }
 
-    private func makeBaseBody(secureInput: FeedbackSecureInput) -> String {
+    private func makeBaseBody(secureInput: Bool) -> String {
         """
         请描述遇到的问题、发生前的操作，以及能否稳定复现：
 
@@ -152,7 +130,7 @@ struct FeedbackReporter: Sendable {
         ## 环境
         - 墨流版本：\(metadata.version) (\(metadata.build))
         - macOS：\(metadata.operatingSystem)
-        - 安全输入：\(secureInput.summary)
+        - 安全输入：\(secureInput ? "开启" : "关闭")
         """
     }
 

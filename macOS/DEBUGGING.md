@@ -78,9 +78,9 @@ No public API. After setting font and direction (which rebuild traits), set `lin
 
 Keyboard Settings has its own stale cache. Quit System Settings and its `KeyboardSettings` extension, back up and remove `com.apple.IntlDataCache.le` and `.le.kbdx` from `$(getconf DARWIN_USER_CACHE_DIR)/com.apple.Keyboard-Settings.extension`, then re-add InkFlow.
 
-## InkFlow greyed out or bounced back to ABC (GitHub #310)
+## InkFlow greyed out or bounced back to ABC (GitHub #310, #312)
 
-**Likely cause:** another process holds Secure Event Input, typically a browser that kept it after a password field lost focus. InkFlow stays enabled in TIS, but each activation is revoked within milliseconds and the AI gate logs `reason=secureInput`. **Check:** the 安全输入 line of a 反馈 report (`CGSessionCopyCurrentDictionary()`, undocumented key `kCGSSessionSecureInputPID`) or `ioreg -l -w 0 | grep SecureInput`, which can lag. **Fix:** bring the holder forward and leave the password field, or quit it.
+**Cause:** another app holds Secure Event Input, typically a browser that keeps it while a password field stays focused in a background window. InkFlow stays enabled in TIS, but each activation is revoked within milliseconds and the AI gate logs `reason=secureInput`; Apple's Pinyin keeps working, so the gate is InkFlow-specific (#312). **Check:** the 安全输入 line of a 反馈 report, or `ioreg -l -w 0 | grep SecureInput`. Neither names the holder: the PID is whichever app was frontmost when Secure Input was turned on. **Fix:** leave the password field or close its tab, or quit the app.
 
 ## Enable API succeeds but the input method stays disabled
 
