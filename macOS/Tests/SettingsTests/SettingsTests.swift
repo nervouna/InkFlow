@@ -172,7 +172,8 @@ struct SettingsTests {
         let metadata = FeedbackMetadata(version: "0.4.1", build: "41", operatingSystem: "macOS 26.0 (25A1)")
         let calls = FeedbackTestRecorder()
         let opened = FeedbackOpenRecorder()
-        let reporter = FeedbackReporter(metadata: metadata, maximumURLLength: 2_000, collectLogs: {
+        let reporter = FeedbackReporter(metadata: metadata, maximumURLLength: 2_000,
+                                        readSecureInput: { .off }, collectLogs: {
             await calls.recordLogCollection()
             return "2026-09-14 newest private-safe diagnostic"
         }, openURL: { url in
@@ -188,6 +189,17 @@ struct SettingsTests {
         check(bodyWithoutLogs.contains("墨流版本：0.4.1 (41)") && bodyWithoutLogs.contains("macOS：macOS 26.0 (25A1)"))
         check(!bodyWithoutLogs.contains("运行日志") && !bodyWithoutLogs.contains("private-safe diagnostic"),
               "Opted-out feedback must contain metadata only")
+        check(bodyWithoutLogs.contains("安全输入：关闭"))
+        let held = FeedbackReporter(metadata: metadata,
+            readSecureInput: { .on(pid: 20548, application: "Google Chrome") },
+            collectLogs: { "" }, openURL: { _ in true })
+        let heldBody = feedbackBody(await held.prepare(includeLogs: false).url)
+        check(heldBody.contains("安全输入：开启（Google Chrome，PID 20548）"),
+              "Feedback must name the process holding secure input")
+        let unknown = FeedbackReporter(metadata: metadata, readSecureInput: { .on(pid: nil, application: nil) },
+            collectLogs: { "" }, openURL: { _ in true })
+        let unknownBody = feedbackBody(await unknown.prepare(includeLogs: false).url)
+        check(unknownBody.contains("安全输入：开启（占用进程未知）"))
 
         let withLogs = await reporter.prepare(includeLogs: true)
         let includedLogCollections = await calls.logCollections
@@ -197,12 +209,14 @@ struct SettingsTests {
 
         let longLogs = (1...80).map { "record-\($0)-" + String(repeating: "诊断", count: 12) }.joined(separator: "\n")
         let bounded = FeedbackReporter(metadata: metadata, maximumURLLength: 1_200,
+            readSecureInput: { .on(pid: 20548, application: "Google Chrome") },
             collectLogs: { longLogs }, openURL: { _ in true })
         let truncated = await bounded.prepare(includeLogs: true)
         let truncatedBody = feedbackBody(truncated.url)
         check(truncated.url.absoluteString.utf8.count <= 1_200, "Final percent-encoded issue URL must respect its bound")
         check(truncatedBody.contains("日志已截断") && truncatedBody.contains("record-80-"),
               "Truncation must be explicit and retain newest records")
+        check(truncatedBody.contains("安全输入：开启（Google Chrome，PID 20548）"))
         check(!truncatedBody.contains("record-1-"), "Truncation must discard oldest records first")
 
         let failed = FeedbackReporter(metadata: metadata, maximumURLLength: 2_000, collectLogs: {
