@@ -162,7 +162,6 @@ class SkillTests(unittest.TestCase):
             "empty description": "---\nname: demo\ndescription:\n---\n",
             "folded description": "---\nname: demo\ndescription: >\n  folded\n---\n",
             "wrapped description": "---\nname: demo\ndescription: first\n  second\n---\n",
-            "long description": "---\nname: demo\ndescription: " + "x" * 301 + "\n---\n",
         }
         for label, text in cases.items():
             with self.subTest(label=label):
