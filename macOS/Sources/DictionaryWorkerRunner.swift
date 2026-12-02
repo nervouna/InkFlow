@@ -127,22 +127,18 @@ struct IFDictionaryWorkerRunner: Sendable {
             throw IFDictionaryUpdateError(.prepare, "worker-launch", detail: detail)
         }
         let (stage, result, failure) = events.snapshot()
-        let diagnosticText = ended.stderr
-        let interrupted: String? = switch ended.interruption {
-        case .cancelled: "cancelled"
-        case .timeout: "worker-timeout"
-        case nil: nil
-        }
-        if let interrupted {
-            outcome = interrupted == "cancelled" ? .cancelled : .timeout
-            throw IFDictionaryUpdateError(stage, interrupted, exitStatus: ended.status, stderr: diagnosticText)
+        if let interruption = ended.interruption {
+            let cancelled = interruption == .cancelled
+            outcome = cancelled ? .cancelled : .timeout
+            let code = cancelled ? "cancelled" : "worker-timeout"
+            throw IFDictionaryUpdateError(stage, code, exitStatus: ended.status, stderr: ended.stderr)
         }
         if let failure {
             throw IFDictionaryUpdateError(failure.stage, failure.code, source: failure.source, file: failure.file,
-                exitStatus: ended.status, detail: failure.detail, stderr: diagnosticText)
+                exitStatus: ended.status, detail: failure.detail, stderr: ended.stderr)
         }
         guard ended.status == 0, let result else {
-            throw IFDictionaryUpdateError(stage, "worker-exit", exitStatus: ended.status, stderr: diagnosticText)
+            throw IFDictionaryUpdateError(stage, "worker-exit", exitStatus: ended.status, stderr: ended.stderr)
         }
         outcome = .ready
         return result
