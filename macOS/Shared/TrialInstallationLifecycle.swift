@@ -99,10 +99,17 @@ struct IFTrialFinish {
         }
     }
 
+    private func currentPIDs(at target: URL) throws -> [Int32] {
+        do { return try processes.installedPIDs(at: target) }
+        catch IFInputError.unavailable(let message) {
+            throw IFInputError.unavailable("\(message); installation unchanged")
+        }
+    }
+
     func prepare(target: URL, build: String) async throws -> IFTrialInstallationState {
         let roster = try sources.snapshot()
         let ids = [IFInputIdentity.bundleID, IFInputIdentity.modeID]
-        let pids = try processes.installedPIDs(at: target)
+        let pids = try currentPIDs(at: target)
         let state = IFTrialInstallationState(target: target.path, build: build,
             enabledIDs: ids.filter { roster.isEnabled($0) }, selectedID: roster.selectedID, oldPIDs: pids,
             firstInstall: roster.installed.isEmpty && pids.isEmpty)
@@ -115,7 +122,7 @@ struct IFTrialFinish {
                 try await waitForState { $0.selectedID == fallback.id }
             }
             try await processes.stop(pids, at: target)
-            guard try processes.installedPIDs(at: target).isEmpty else {
+            guard try currentPIDs(at: target).isEmpty else {
                 throw IFInputError.unavailable("old process restarted before replacement")
             }
             return state
@@ -166,13 +173,15 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
     private let installedApplications: () -> [any IFTrialInstalledProcess]
     private let terminationTimeout: Duration
     private let processPath: (pid_t) -> String?
+    private let legacy: URL?
 
-    init(application: @escaping (pid_t) -> (any IFTrialInstalledProcess)? = {
+    init(legacy: URL? = nil, application: @escaping (pid_t) -> (any IFTrialInstalledProcess)? = {
         NSRunningApplication(processIdentifier: $0)
     }, installedApplications: @escaping () -> [any IFTrialInstalledProcess] = {
         NSRunningApplication.runningApplications(withBundleIdentifier: IFInputIdentity.bundleID)
     }, processPath: @escaping (pid_t) -> String? = { IFTrialSystemProcesses.executablePath($0) },
        terminationTimeout: Duration = IFInstallationProcessLifecycle.terminationTimeout) {
+        self.legacy = legacy
         self.processPath = processPath
         self.application = application
         self.installedApplications = installedApplications
@@ -203,19 +212,23 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         return nil
     }
 
+    private func owned(_ path: String, target: URL) -> Bool {
+        Self.owns(path: path, target: target) || legacy.map { Self.owns(path: path, target: $0) } == true
+    }
+
     func installedPIDs(at target: URL) throws -> [Int32] {
         var pids: [Int32] = []
         for app in installedApplications() where !IFInstallationProcessLifecycle.hasExited(
             applicationTerminated: app.isTerminated, processID: app.processIdentifier
         ) {
                 if let path = processPath(app.processIdentifier) {
-                    if Self.owns(path: path, target: target) { pids.append(app.processIdentifier) }
+                    if owned(path, target: target) { pids.append(app.processIdentifier) }
                     continue
                 }
                 guard let cached = app.executableURL ?? app.bundleURL else {
-                    throw IFInputError.unavailable("cannot identify InkFlow process \(app.processIdentifier); installation unchanged")
+                    throw IFInputError.unavailable("cannot identify InkFlow process \(app.processIdentifier)")
                 }
-                if Self.owns(path: cached.path, target: target) { pids.append(app.processIdentifier) }
+                if owned(cached.path, target: target) { pids.append(app.processIdentifier) }
         }
         return pids
     }
@@ -230,13 +243,15 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
             if IFInstallationProcessLifecycle.hasExited(applicationTerminated: app.isTerminated, processID: pid) { continue }
             let cachedPath = (app.executableURL ?? app.bundleURL)?.path
             let live = processPath(pid)
-            let owned = Self.ownsRunningProcess(executablePath: live, cachedPath: cachedPath, target: target)
-            guard owned == true else {
+            let owners = [target] + (legacy.map { [$0] } ?? [])
+            guard owners.contains(where: {
+                Self.ownsRunningProcess(executablePath: live, cachedPath: cachedPath, target: $0) == true
+            }) else {
                 throw IFInputError.unavailable("process \(pid) identity changed before termination; installation unchanged")
             }
             apps.append(app)
         }
-        try await terminate(apps)
+        try await terminate(apps, unchanged: true)
     }
 
     func stopStale(at target: URL) async throws {
@@ -246,16 +261,17 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
                                                       processID: app.processIdentifier)
                 && processPath(app.processIdentifier) != expected
         }
-        try await terminate(stale)
+        try await terminate(stale, unchanged: false)
     }
 
-    private func terminate(_ apps: [any IFTrialInstalledProcess]) async throws {
+    private func terminate(_ apps: [any IFTrialInstalledProcess], unchanged: Bool) async throws {
+        let suffix = unchanged ? "; installation unchanged" : ""
         do {
             try await IFInstallationProcessLifecycle.terminate(apps, timeout: terminationTimeout)
         } catch IFInstallationTerminationError.declined(let pid) {
-            throw IFInputError.unavailable("process \(pid) declined normal termination; installation unchanged")
+            throw IFInputError.unavailable("process \(pid) declined normal termination\(suffix)")
         } catch IFInstallationTerminationError.timeout {
-            throw IFInputError.unavailable("normal termination timed out; installation unchanged")
+            throw IFInputError.unavailable("normal termination timed out\(suffix)")
         }
     }
 

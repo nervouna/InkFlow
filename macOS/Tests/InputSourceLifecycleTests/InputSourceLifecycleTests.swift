@@ -368,8 +368,8 @@ private func check(_ value: Bool, _ message: String) throws {
             throw TestFailure(message: "declining process must fail stopStale")
         } catch {
             try check(error as? IFInputError == .unavailable(
-                "process \(declining.processIdentifier) declined normal termination; installation unchanged"),
-                      "stale decline reports the existing error")
+                "process \(declining.processIdentifier) declined normal termination"),
+                      "an error after the swap does not claim the installation is unchanged")
         }
         try check(!IFInstallationProcessLifecycle.hasExited(applicationTerminated: false,
                                                             processID: declining.processIdentifier), "no force kill")
@@ -386,6 +386,63 @@ private func check(_ value: Bool, _ message: String) throws {
             try check(IFTrialSystemProcesses.owns(path: path, target: target), "staging app path recognized")
         }
         print("PASS relaunch race: stale stop before launch, kept new process, declined quit, staging folder found")
+    }
+    @MainActor static func perUserCopyTests() async throws {
+        let library = URL(fileURLWithPath: "/tmp/inkflow-library/Input Methods/InkFlow.app")
+        let process = try ControlledProcess()
+        defer { process.finish() }
+        guard let path = IFTrialSystemProcesses.executablePath(process.processIdentifier) else {
+            throw TestFailure(message: "controlled child executable must be observable")
+        }
+        let legacy = URL(fileURLWithPath: path)
+        process.executableURL = legacy
+        let application: (pid_t) -> (any IFTrialInstalledProcess)? = { $0 == process.processIdentifier ? process : nil }
+        let without = IFTrialSystemProcesses(application: application, installedApplications: { [process] })
+        try check(try without.installedPIDs(at: library).isEmpty, "a per-user copy is not the installed target")
+        let processes = IFTrialSystemProcesses(
+            legacy: legacy, application: application, installedApplications: { [process] },
+            terminationTimeout: .milliseconds(20))
+        try check(try processes.installedPIDs(at: library) == [process.processIdentifier],
+                  "prepare finds a process running from the per-user copy")
+        let state = try await IFTrialInstallation(sources: TrialSources(), processes: processes)
+            .prepare(target: library, build: "12")
+        try check(state.oldPIDs == [process.processIdentifier] && process.terminationRequests == 1,
+                  "prepare stops a process running from the per-user copy")
+        let stranger = try ControlledProcess()
+        defer { stranger.finish() }
+        let unknown = IFTrialSystemProcesses(application: { _ in nil }, installedApplications: { [stranger] },
+                                             processPath: { _ in nil })
+        let unidentified = "cannot identify InkFlow process \(stranger.processIdentifier)"
+        do {
+            _ = try await IFTrialInstallation(sources: TrialSources(), processes: unknown)
+                .prepare(target: library, build: "12")
+            throw TestFailure(message: "an unidentifiable process must fail prepare")
+        } catch {
+            try check(error as? IFInputError == .unavailable("\(unidentified); installation unchanged"),
+                      "prepare errors keep the installation unchanged text")
+        }
+        do {
+            _ = try unknown.installedPIDs(at: library)
+            throw TestFailure(message: "an unidentifiable process must fail")
+        } catch {
+            try check(error as? IFInputError == .unavailable(unidentified),
+                      "an error after the swap does not claim the installation is unchanged")
+        }
+        print("PASS per-user copy: prepare stops its process; prepare errors say unchanged, later errors do not")
+    }
+    @MainActor static func targetTests() {
+        for path in ["/Library/Input Methods/InkFlow.app", "/Library/Input Methods/./InkFlow.app",
+                     "/Library/Input Methods/InkFlow.app/"] {
+            let accepted = IFRegisterInputSourceBootstrap.isAllowedTarget(URL(fileURLWithPath: path))
+            if !accepted { fatalError("TEST: the /Library target must be accepted: \(path)") }
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for path in ["\(home)/Library/Input Methods/InkFlow.app", "/Library/Input Methods/Other.app",
+                     "/tmp/Library/Input Methods/InkFlow.app", "/Library/Input Methods"] {
+            let accepted = IFRegisterInputSourceBootstrap.isAllowedTarget(URL(fileURLWithPath: path))
+            if accepted { fatalError("TEST: only the /Library target is accepted: \(path)") }
+        }
+        print("PASS target: only /Library/Input Methods/InkFlow.app is accepted")
     }
     static func atomicReplacementTests() throws {
         let fm = FileManager.default
@@ -429,6 +486,8 @@ private func check(_ value: Bool, _ message: String) throws {
         try exitPredicateTests()
         try await trialTests()
         try await relaunchRaceTests()
+        try await perUserCopyTests()
+        targetTests()
         try atomicReplacementTests()
     }
 }

@@ -20,11 +20,11 @@ for the change and the [debugging index](DEBUGGING.md) for known failures.
 ### Install a development build
 
 Installing or activating requires explicit user approval. In the logged-in session outside the sandbox,
-`install.sh` signs the staged app, atomically replaces `~/Library/Input Methods/InkFlow.app`, registers it
-and verifies the new process. It preserves enabled input sources on update. For a first install, add InkFlow
-in System Settings. Developer ID mode needs `INKFLOW_SIGN_IDENTITY` for team `T7976FL2LP`. `install.sh` reads it
-only from the environment. The release setup keeps it in the ignored `.release.local.plist`; in a worktree, use
-the main checkout's plist.
+`install.sh` signs the staged app, atomically replaces `/Library/Input Methods/InkFlow.app` (`sudo`, so a password
+prompt, only for the staging folder, `root:wheel` ownership and the swap), registers it and verifies the new process.
+It preserves enabled input sources and, after the swap, removes a per-user copy. For a first install, add InkFlow in
+System Settings; an app new to `/Library` needs one logout and login. Developer ID mode needs `INKFLOW_SIGN_IDENTITY`
+for team `T7976FL2LP`, read only from the environment. The release setup keeps it in the ignored `.release.local.plist`; in a worktree, use the main checkout's plist.
 
 ```sh
 INKFLOW_SIGN_IDENTITY=$(plutil -extract INKFLOW_SIGN_IDENTITY raw .release.local.plist) \
@@ -41,10 +41,10 @@ You can also pass the signed copy from the [release preparation step](../.agents
 bash macOS/scripts/build-pkg.sh build/InkFlow.app build/InkFlow.pkg
 ```
 
-`build-pkg.sh APP OUT [--sign APP_SHA1 INSTALLER_SHA1] [--notes NOTES.md]` wraps a built app in a `.pkg` that Installer.app stages in `~/Library/Caches/io.damao.inkflow.installer` without administrator rights (`Package/Distribution.xml` allows only the current user's home folder; the app is not relocatable). The package scripts ship with the `register-input-source` tool and the expected build number, and never touch `~/Library/Application Support/InkFlow`:
+`build-pkg.sh APP OUT [--sign APP_SHA1 INSTALLER_SHA1] [--notes NOTES.md]` wraps a built app in a `.pkg` that Installer.app stages, owned by `root:wheel`, in `/Library/Application Support/io.damao.inkflow.installer` (`Package/Distribution.xml` allows only the local system domain, so Installer asks for an administrator password, and requests a logout at the end; the app is not relocatable). The package scripts run as root and ship with the `register-input-source` tool, the expected build number and `Package/common`. They never touch `~/Library/Application Support/InkFlow`. The steps that need the login session run as the console user through `launchctl asuser` and `sudo -u`, and the target volume (`$3`) is the root of every path:
 
-- `Package/preinstall` records the input-source state and quits the running InkFlow through `--prepare-update`. If that fails the install aborts before any file moves.
-- `Package/postinstall` swaps the staged app into `~/Library/Input Methods` with `--commit-update` (one rename), then runs `--finish-update`: register, restore the enabled and selected state (a first install enables and selects InkFlow, or prints the System Settings steps if the system does not confirm), relaunch and check the build number. If either step fails, run the package again.
+- `Package/preinstall` (root) clears a stale stage. Then, as the console user, it records the input-source state in that user's `~/Library/Caches/io.damao.inkflow.installer/state.json` and quits InkFlow through `--prepare-update`, including a process running from a per-user copy. If that fails the install aborts before any file moves. With nobody logged in it only clears the stage.
+- `Package/postinstall` (root) fixes the staged app's ownership, then swaps it into `/Library/Input Methods` with `--commit-update CANDIDATE BUILD` (one rename). The state file is never read as root. Only after the swap, as the console user, it deletes a per-user `~/Library/Input Methods/InkFlow.app`, forgets that home-folder receipt and runs `--finish-update`: register, restore the enabled and selected state (a first install enables and selects InkFlow, or prints the System Settings steps if the system does not confirm), relaunch and check the build number. If a step fails, run the package again. The stage and the state file are removed on every exit.
 
 The package is unsigned by default and needs no keychain. `build-pkg.sh APP OUT --sign APP_SHA1 INSTALLER_SHA1` signs the embedded `register-input-source` with the Developer ID Application certificate (hardened runtime, secure timestamp) before it is packaged, then signs the package with the Developer ID Installer certificate (`productbuild --sign --timestamp`). Both arguments are certificate SHA-1 hashes, as in `.release.local.plist`; `productbuild` itself takes a common name, so the script looks it up in the keychain. Release packaging passes the identities and notarizes the result.
 
@@ -52,7 +52,7 @@ The package is unsigned by default and needs no keychain. `build-pkg.sh APP OUT 
 `X.Y.Z 更新内容`. The script fails if the file has no such bullets. Without `--notes`, the page shows only the
 version. Release packaging passes `build/public-release-notes.md`, so the notes are frozen into the package.
 
-`test-pkg.sh` (part of `test.sh workflow`) builds packages from a fixture app and checks the domain, the non-relocatable app, the app-only payload, the scripts and the `--sign` wiring with stand-in tools; its fixture rules are in [test harness contracts](Docs/TestHarnessContracts.md#test-fixture-constraints).
+`test-pkg.sh` (part of `test.sh workflow`) builds packages from a fixture app and checks the domain and logout request, the root-owned payload, the scripts and which user runs each step, the migration, the no-user case and the `--sign` wiring with stand-in tools; its fixture rules are in [test harness contracts](Docs/TestHarnessContracts.md#test-fixture-constraints).
 
 ### Build identity and package details
 

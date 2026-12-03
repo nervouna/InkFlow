@@ -72,7 +72,7 @@ No public API. After setting font and direction (which rebuild traits), set `lin
 
 **Cause:** While the bundle path was briefly missing during replacement, macOS rebuilt its private UI-order cache (`AppleInputSourcesInUIOrderPasteboard`) with only ABC. Restarting `TextInputMenuAgent` also causes a brief flicker, so `bash macOS/scripts/refresh-menu.sh` (which restarts it to refresh a stale name or icon) stays a manual step, never part of an install.
 
-**Fix:** `install.sh` and the package use `register-input-source`'s atomic replacement (see the [input-source lifecycle](Docs/InputSourceLifecycle.md)) and no longer restart the menu agent. Installer's own bundle replacement leaves the path missing for a few hundred milliseconds (probe, 2026-10-16), so the package stages its payload in `~/Library/Caches/io.damao.inkflow.installer` and `postinstall` swaps it in. **Manual recovery:** remove and re-add InkFlow in Keyboard Settings. AX dumps and menu-bar screenshots are unreliable detectors here.
+**Fix:** `install.sh` and the package use `register-input-source`'s atomic replacement (see the [input-source lifecycle](Docs/InputSourceLifecycle.md)) and no longer restart the menu agent. Installer's own bundle replacement leaves the path missing for a few hundred milliseconds (probe, 2026-10-16), so the package stages its payload in `/Library/Application Support/io.damao.inkflow.installer` and `postinstall` swaps it in. **Manual recovery:** remove and re-add InkFlow in Keyboard Settings. AX dumps and menu-bar screenshots are unreliable detectors here.
 
 ## Blank name or icon in Keyboard Settings
 
@@ -80,11 +80,11 @@ Keyboard Settings has its own stale cache. Quit System Settings and its `Keyboar
 
 ## InkFlow greyed out or bounced back to ABC (GitHub #310, #312)
 
-**Cause:** while any app holds Secure Event Input (typically a browser with a focused password field, even in the background), macOS 27 revokes input methods installed in `~/Library/Input Methods` within milliseconds of activation. Apple's Pinyin and package-installed input methods in `/Library/Input Methods` keep working. InkFlow stays enabled in TIS and the AI gate logs `reason=secureInput`. **Check:** the 安全输入 line of a 反馈 report, or `ioreg -l -w 0 | grep SecureInput`. Neither names the holder: the PID is whichever app was frontmost when Secure Input was turned on. **Workaround:** leave the password field, close its tab or quit the app. A copy moved to `/Library/Input Methods` needs a fresh login before it launches and passes (#312).
+**Cause:** while any app holds Secure Event Input (typically a browser with a focused password field, even in the background), macOS 27 revokes input methods installed in `~/Library/Input Methods` within milliseconds of activation. Apple's Pinyin and package-installed input methods in `/Library/Input Methods` keep working. InkFlow stays enabled in TIS and the AI gate logs `reason=secureInput`. **Check:** the 安全输入 line of a 反馈 report, or `ioreg -l -w 0 | grep SecureInput`. Neither names the holder: the PID is whichever app was frontmost when Secure Input was turned on. **Fix (#312):** InkFlow installs in `/Library/Input Methods`; an app new there needs one logout and login first. **Workaround on an older per-user copy:** leave the password field, close its tab or quit the app, or run the package.
 
 ## Enable API succeeds but the input method stays disabled
 
-`TISEnableInputSource` only opens System Settings for third-party IMEs. Add InkFlow there, then check: `macOS/scripts/register.sh "$HOME/Library/Input Methods/InkFlow.app" --verify-enabled`.
+`TISEnableInputSource` only opens System Settings for third-party IMEs. Add InkFlow there, then check: `macOS/scripts/register.sh "/Library/Input Methods/InkFlow.app" --verify-enabled`.
 
 ## Dictionary activation waits or falls back
 
