@@ -82,8 +82,8 @@ private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWind
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
             guard choice == .install, let self else { return reply(choice) }
-            busy = true
             reply(.dismiss)
+            busy = true
             install?(appcastItem)
         }
     }
