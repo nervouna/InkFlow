@@ -48,14 +48,14 @@ package struct IFUpdateInstallation: Sendable {
         guard FileManager.default.createFile(atPath: zip, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw IFUpdateRefusal("cannot write the archive")
         }
-        try run("/usr/bin/ditto", ["-x", "-k", zip, stage])
+        try run("/usr/bin/ditto", ["-x", "-k", "--norsrc", zip, stage])
         let app = stage + "/InkFlow.app"
         var info = stat()
         guard lstat(app, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
             throw IFUpdateRefusal("the archive has no InkFlow.app directory")
         }
         try run("/usr/sbin/chown", ["-R", owner, app])
-        try run("/bin/chmod", ["-R", "go-w", app])
+        try run("/bin/chmod", ["-R", "ug-s,go-w", app])
         IFUpdateLog.note("extracted and owned by \(owner)")
         try verifyCode(of: app)
         let new = try build(of: app), old = try build(of: target)

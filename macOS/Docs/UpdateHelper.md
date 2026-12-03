@@ -65,10 +65,12 @@ A failure at any step ends the request with nothing changed except the staging f
 2. The EdDSA signature is checked over those bytes, with `SUPublicEDKey` from the installed app. Nothing is written
    before this.
 3. `/Library/Application Support/io.damao.inputmethod.inkflow.updater` is created with mode 700. A leftover is
-   removed first. The bytes are written there and extracted with `/usr/bin/ditto -x -k`.
-4. `InkFlow.app` must be a real directory, not a symlink. Everything in it becomes `root:wheel` (`chown -R`), then group
-   and other write bits are removed (`chmod -R go-w`). `ditto` run by root gives files the user ID stored in the
-   archive, so without this the installed app would belong to a normal user.
+   removed first. The bytes are written there and extracted with `/usr/bin/ditto -x -k --norsrc`.
+4. `InkFlow.app` must be a real directory, not a symlink. Everything in it becomes `root:wheel` (`chown -R`), then
+   setuid, setgid and group and other write bits are removed (`chmod -R ug-s,go-w`). `ditto` run by root restores the
+   user ID, the modes, the ACLs and the extended attributes stored in the archive, and the code signature covers none
+   of them. `--norsrc` drops the ACLs and extended attributes. `ditto --noacl` keeps the ACLs, and `chmod -R -N`
+   follows symlinks out of the app.
 5. `SecStaticCodeCheckValidity` with strict validation, all architectures and nested code, against: Apple-issued
    Developer ID Application certificate, team `T7976FL2LP`, identifier `io.damao.inputmethod.inkflow`.
 6. `CFBundleVersion` of the extracted app must be an integer above that of the installed app.
@@ -87,9 +89,10 @@ owner, the requirement and the session steps are parameters of `IFUpdateInstalla
 ## Threat model
 
 Protected: root on the Mac, and the rule behind #312 that only an administrator can change what is in
-`/Library/Input Methods`, which is why macOS sends keys to InkFlow during Secure Input. Trusted: root and the holder of
-both InkFlow signing keys (Developer ID and Sparkle's EdDSA key). Not trusted: every process that runs as a user,
-including InkFlow itself, the network, GitHub and the feed.
+`/Library/Input Methods`, which is why macOS sends keys to InkFlow during Secure Input. Trusted: root and whoever holds
+both InkFlow signing keys (Developer ID and Sparkle's EdDSA key). Both keys are in the GitHub `release` environment, so
+that includes everyone who can change `main` and run the release workflow. Not trusted: every process that runs as a
+user, including InkFlow itself, the network, the feed and the release downloads.
 
 | Attack | What stops it |
 | --- | --- |
@@ -98,15 +101,17 @@ including InkFlow itself, the network, GitHub and the feed.
 | It changes the file between check and swap | The bytes are read once, checked, and extracted in a folder only root can enter |
 | It replays an older signed release | The build number must be higher than the installed one, read from the extracted app under its signature |
 | It picks another app, path or feed | The target and staging folder are constants. The feed gives a download address and a signature only |
-| One stolen key | Both are needed: the app must satisfy the Developer ID requirement with its seal intact |
+| One stolen key | Both are needed: the app must satisfy the Developer ID requirement with its seal intact. What the seal does not cover (owner, modes, ACLs) is set by the helper, not by the archive |
 | A new app a user could change | Everything is made `root:wheel` without group and other write before the code check and the swap |
 | Symlinks in shared folders | `/Library`, its `Application Support`, `Input Methods` and `LaunchDaemons` are writable by root only |
 | Influence through the session steps | They run as the user. Root uses only the exit status and a 30 second limit |
 | Injection into the helper | Hardened runtime, no entitlements, system libraries only (`check-bundle.sh`), environment from launchd |
 
 Accepted: a user process can keep updates from installing, also for other accounts, by keeping InkFlow from quitting.
-A process with InkFlow's signature can choose the moment, so the gap can be forced while someone types. Notarization
-is not checked again. A development build with a higher build number than the next release is not updated by it.
+It can repeat this while an update is pending, and each attempt interrupts InkFlow for up to 30 seconds in the sessions
+that were asked first. A process with InkFlow's signature can choose the moment, so the gap can be forced while someone
+types. An open file on a volume that stopped answering keeps the helper busy until the Mac restarts. Notarization is
+not checked again. A development build with a higher build number than the next release is not updated by it.
 
 ## Not checked
 

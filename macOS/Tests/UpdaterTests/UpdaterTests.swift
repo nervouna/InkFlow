@@ -115,16 +115,22 @@ private struct Fixture {
 
     let installation: IFUpdateInstallation
 
-    func archive(identifier: String = appIdentifier, build: Int = 7, breakSeal: Bool = false) throws -> Data {
+    func archive(
+        identifier: String = appIdentifier, build: Int = 7, breakSeal: Bool = false, hostile: Bool = false
+    ) throws -> Data {
         let directory = scratch + "/archive-\(UUID().uuidString)"
         let app = directory + "/InkFlow.app"
         try makeApp(app, identifier: identifier, build: build)
+        if hostile {
+            try run("/bin/chmod", ["+a", "everyone allow add_file,delete_child", app + "/Contents/MacOS"])
+            try run("/bin/chmod", ["u+s", app + "/Contents/Resources/shared.dat"])
+        }
         try sign(app)
         if breakSeal {
             try Data("tampered".utf8).write(to: URL(fileURLWithPath: app + "/Contents/Resources/shared.dat"))
         }
         let zip = directory + ".zip"
-        try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip])
+        try run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, zip])
         return try Data(contentsOf: URL(fileURLWithPath: zip))
     }
 
@@ -168,6 +174,27 @@ private struct Fixture {
         let shared = fixture.target + "/Contents/Resources/shared.dat"
         try check((try FileManager.default.attributesOfItem(atPath: shared))[.posixPermissions] as? Int == 0o644,
                   "world-writable file in the archive was made 644")
+    }
+
+    static func hasACL(_ path: String) -> Bool { acl_get_link_np(path, ACL_TYPE_EXTENDED) != nil }
+
+    static func archivedPrivileges() throws {
+        let fixture = try Fixture(users: [501])
+        defer { try? FileManager.default.removeItem(atPath: fixture.scratch) }
+        let data = try fixture.archive(hostile: true)
+        let plain = fixture.scratch + "/plain"
+        let zip = fixture.scratch + "/plain.zip"
+        try data.write(to: URL(fileURLWithPath: zip))
+        try run("/usr/bin/ditto", ["-x", "-k", zip, plain])
+        try check(hasACL(plain + "/InkFlow.app/Contents/MacOS"), "the archive carries the ACL")
+        try check(try fixture.request(data) == nil, "archive with an ACL and a setuid bit installs")
+        let installed = (FileManager.default.subpaths(atPath: fixture.target) ?? []).map { fixture.target + "/" + $0 }
+        for path in [fixture.target] + installed {
+            var info = stat()
+            try check(lstat(path, &info) == 0, "lstat \(path)")
+            try check(!hasACL(path), "ACL on \(path)")
+            try check(info.st_mode & (S_ISUID | S_ISGID) == 0, "setuid or setgid on \(path)")
+        }
     }
 
     static func refusals() throws {
@@ -399,7 +426,8 @@ private struct Fixture {
 
     static func main() throws {
         let cases: [(String, () throws -> Void)] = [
-            ("valid installation", validInstallation), ("refusals", refusals), ("archive shapes", archiveShapes),
+            ("valid installation", validInstallation), ("archived privileges", archivedPrivileges),
+            ("refusals", refusals), ("archive shapes", archiveShapes),
             ("nothing before the signature", nothingBeforeSignature), ("leftover staging", leftoverStage),
             ("session outcomes", sessionOutcomes), ("production requirement", productionRequirement),
             ("processes", processes), ("service", service), ("caller gone", callerGone),
