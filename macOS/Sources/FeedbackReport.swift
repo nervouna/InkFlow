@@ -1,5 +1,6 @@
 import InkFlowRime
 import AppKit
+import Carbon
 import Foundation
 
 struct FeedbackMetadata: Equatable, Sendable {
@@ -76,6 +77,7 @@ enum FeedbackLogError: LocalizedError {
 struct FeedbackReporter: Sendable {
     typealias LogCollection = @Sendable () async throws -> String
     typealias URLOpener = @MainActor @Sendable (URL) -> Bool
+    typealias SecureInputReader = @Sendable () -> Bool
 
     private static let issueTitle = "墨流问题反馈"
     private static let truncationMarker = "日志已截断，只保留最新内容。"
@@ -83,11 +85,14 @@ struct FeedbackReporter: Sendable {
     private let maximumURLLength: Int
     private let collectLogs: LogCollection
     private let openURL: URLOpener
+    private let readSecureInput: SecureInputReader
 
     init(metadata: FeedbackMetadata, maximumURLLength: Int = 8_000,
+         readSecureInput: @escaping SecureInputReader = { IsSecureEventInputEnabled() },
          collectLogs: @escaping LogCollection, openURL: @escaping URLOpener) {
         self.metadata = metadata
         self.maximumURLLength = max(maximumURLLength, 1_000)
+        self.readSecureInput = readSecureInput
         self.collectLogs = collectLogs
         self.openURL = openURL
     }
@@ -97,11 +102,12 @@ struct FeedbackReporter: Sendable {
     }
 
     func prepare(includeLogs: Bool) async -> FeedbackReportResult {
+        let baseBody = makeBaseBody(secureInput: readSecureInput())
         guard includeLogs else {
             return FeedbackReportResult(url: issueURL(body: baseBody), notice: nil)
         }
         do {
-            return report(including: try await collectLogs())
+            return report(including: try await collectLogs(), baseBody: baseBody)
         } catch {
             let body = baseBody + "\n\n## 运行日志\n日志采集失败，未附加运行日志。"
             return FeedbackReportResult(
@@ -116,7 +122,7 @@ struct FeedbackReporter: Sendable {
         openURL(report.url)
     }
 
-    private var baseBody: String {
+    private func makeBaseBody(secureInput: Bool) -> String {
         """
         请描述遇到的问题、发生前的操作，以及能否稳定复现：
 
@@ -124,17 +130,18 @@ struct FeedbackReporter: Sendable {
         ## 环境
         - 墨流版本：\(metadata.version) (\(metadata.build))
         - macOS：\(metadata.operatingSystem)
+        - 安全输入：\(secureInput ? "开启" : "关闭")
         """
     }
 
-    private func report(including rawLogs: String) -> FeedbackReportResult {
+    private func report(including rawLogs: String, baseBody: String) -> FeedbackReportResult {
         let logs = rawLogs.trimmingCharacters(in: .newlines)
         guard !logs.isEmpty else {
             let body = baseBody + "\n\n## 最近 10 分钟运行日志\n未找到最近的墨流运行日志。"
             return FeedbackReportResult(url: issueURL(body: body), notice: nil)
         }
 
-        let completeBody = body(logs: logs, truncated: false)
+        let completeBody = body(baseBody, logs: logs, truncated: false)
         let completeURL = issueURL(body: completeBody)
         guard completeURL.absoluteString.utf8.count > maximumURLLength else {
             return FeedbackReportResult(url: completeURL, notice: nil)
@@ -147,7 +154,8 @@ struct FeedbackReporter: Sendable {
         while lowerBound <= upperBound {
             let count = (lowerBound + upperBound) / 2
             let candidate = records.suffix(count).joined(separator: "\n")
-            if issueURL(body: body(logs: candidate, truncated: true)).absoluteString.utf8.count <= maximumURLLength {
+            if issueURL(body: body(baseBody, logs: candidate, truncated: true)).absoluteString.utf8.count
+                <= maximumURLLength {
                 newestRecords = candidate
                 lowerBound = count + 1
             } else {
@@ -156,15 +164,15 @@ struct FeedbackReporter: Sendable {
         }
 
         if newestRecords.isEmpty, let newest = records.last {
-            newestRecords = fittingSuffix(of: String(newest))
+            newestRecords = fittingSuffix(of: String(newest), baseBody: baseBody)
         }
         return FeedbackReportResult(
-            url: issueURL(body: body(logs: newestRecords, truncated: true)),
+            url: issueURL(body: body(baseBody, logs: newestRecords, truncated: true)),
             notice: "运行日志较长，已仅附上最新部分。"
         )
     }
 
-    private func fittingSuffix(of record: String) -> String {
+    private func fittingSuffix(of record: String, baseBody: String) -> String {
         let characters = Array(record)
         var lowerBound = 0
         var upperBound = characters.count
@@ -172,7 +180,8 @@ struct FeedbackReporter: Sendable {
         while lowerBound <= upperBound {
             let count = (lowerBound + upperBound) / 2
             let candidate = String(characters.suffix(count))
-            if issueURL(body: body(logs: candidate, truncated: true)).absoluteString.utf8.count <= maximumURLLength {
+            if issueURL(body: body(baseBody, logs: candidate, truncated: true)).absoluteString.utf8.count
+                <= maximumURLLength {
                 result = candidate
                 lowerBound = count + 1
             } else {
@@ -182,7 +191,7 @@ struct FeedbackReporter: Sendable {
         return result
     }
 
-    private func body(logs: String, truncated: Bool) -> String {
+    private func body(_ baseBody: String, logs: String, truncated: Bool) -> String {
         var section = baseBody + "\n\n## 最近 10 分钟运行日志"
         if truncated { section += "\n\(Self.truncationMarker)" }
         section += "\n\n```text\n\(logs)\n```"
