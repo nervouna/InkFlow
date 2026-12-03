@@ -130,8 +130,9 @@ package final class IFHelperUpdates {
 
     private func canceller(_ entry: Entry) -> @MainActor () -> Void {
         { [weak self] in
-            guard self?.entry === entry else { return }
-            entry.cancelDownload?()
+            guard let self, self.entry === entry, !entry.sent else { return }
+            record("updateDownload", .cancelled, entry)
+            drop(entry)
         }
     }
 
@@ -145,9 +146,8 @@ package final class IFHelperUpdates {
             if entry.window != nil { return send(entry) }
             idle.schedule { [weak self] in self?.idleMoment(entry) }
         case .failure(let error):
-            let cancelled = (error as? URLError)?.code == .cancelled
-            record("updateDownload", cancelled ? .cancelled : .failed, entry, error: cancelled ? nil : error)
-            if cancelled { entry.window?.dismiss() } else { entry.window?.fail(error.localizedDescription) }
+            record("updateDownload", .failed, entry, error: error)
+            entry.window?.fail(error.localizedDescription)
             self.entry = nil
         }
     }

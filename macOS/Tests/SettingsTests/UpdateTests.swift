@@ -197,7 +197,10 @@ enum UpdateTests {
         cancelled.cancel?()
         check(fixture.downloads.last?.cancelled == true && cancelled.failures.isEmpty && cancelled.dismissed == 1,
               "Cancel stops the download and closes the window without an error")
-        check(fixture.installs.count == installs, "A cancelled download is not sent")
+        fixture.finishDownload(fixture.downloads.count - 1)
+        check(fixture.installs.count == installs && (try? fixture.downloads.last?.file?.offset()) == nil,
+              "A download that was complete when it was cancelled is closed and not sent")
+        check(fixture.events.last == "updateDownload:cancelled", "The cancel is logged once: \(fixture.events)")
         fixture.updates.installNow(fixture.offer("11"), correlation: fixture.correlation, window: FakeWindow())
         check(fixture.downloads.last?.cancelled == false, "Install works again after a cancel")
 
@@ -355,10 +358,7 @@ private final class HelperFixture {
             download: { [unowned self] url, progress, completion in
                 let index = downloads.count
                 downloads.append(FakeDownload(url: url, progress: progress, completion: completion))
-                return {
-                    self.downloads[index].cancelled = true
-                    completion(.failure(URLError(.cancelled)))
-                }
+                return { self.downloads[index].cancelled = true }
             },
             record: { [unowned self] event, outcome, reason, correlation, error in
                 events.append("\(event):\(outcome.rawValue)")
