@@ -129,12 +129,12 @@ regular activation for permission prompts.
 The About view uses the version and build to locate the corresponding source archive attached
 to the release.
 
-An input method rarely quits during normal use. `UpdateIdleInstaller` checks Sparkle's immediate-install
-handler on a timer outside input processing. It waits for the quiet period since the last login-session
-keyboard, mouse or trackpad action. The CoreGraphics any-event selector uses the raw value `~0`.
-Installation requires no composition, pending delivery, voice session, personal-data
-transaction or open InkFlow window. The newest handler replaces the old one. Sparkle terminates, installs
-and relaunches. If termination cleanup fails, a new attempt waits for the quiet period again.
+An input method rarely quits during normal use. `IFUpdateIdleInstaller` checks a waiting update's handler on a
+timer outside input processing. It waits for the quiet period since the last login-session keyboard, mouse or
+trackpad action. The CoreGraphics any-event selector uses the raw value `~0`. Installation requires no
+composition, pending delivery, voice session, personal-data transaction or open InkFlow window. The newest
+handler replaces the old one and runs once; a failed installation is not retried until the next check.
+The handler sends the downloaded archive to the [root update helper](UpdateHelper.md#app-side).
 
 ## Diagnostic events
 

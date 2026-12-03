@@ -107,7 +107,7 @@ let package = Package(
         ),
         .target(
             name: "InkFlowCore",
-            dependencies: ["InkFlowDomain", "InkFlowRime", "InkFlowNative"],
+            dependencies: ["InkFlowDomain", "InkFlowRime", "InkFlowNative", "InkFlowUpdate"],
             path: "macOS/Sources",
             swiftSettings: strictSwiftSettings,
             linkerSettings: [
@@ -122,7 +122,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "InkFlowApp",
-            dependencies: ["InkFlowCore", "InkFlowRime", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: [
+                "InkFlowCore", "InkFlowRime", "InkFlowUpdate", .product(name: "Sparkle", package: "Sparkle"),
+            ],
             path: "macOS/App",
             swiftSettings: strictSwiftSettings,
             linkerSettings: bundledRimeRuntime

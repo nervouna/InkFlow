@@ -2,26 +2,35 @@ import InputMethodKit
 import Sparkle
 import InkFlowCore
 import InkFlowRime
+import InkFlowUpdate
+
+private struct InkFlowUpdateHandOff: Error {}
+
+private extension SUAppcastItem {
+    var helperOffer: IFUpdateOffer? {
+        guard let url = fileURL, let enclosure = propertiesDictionary["enclosure"] as? [String: Any],
+              let signature = enclosure["sparkle:edSignature"] as? String else { return nil }
+        return IFUpdateOffer(version: versionString, url: url, length: contentLength, signature: signature)
+    }
+}
 
 @MainActor
 private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate {
-    private var activeCorrelation: UUID?
-    private var activeStartedAt: TimeInterval?
-    private var currentUpdateCorrelation: UUID?
-    private var scheduledInstallCorrelation: UUID?
+    var updates: IFHelperUpdates?
+    private(set) var correlation = UUID()
+    private var startedAt: TimeInterval?
     private var reportedTerminalOutcome = false
-    private let idleInstaller = IFUpdateIdleInstaller()
+    private var handsOver = false
 
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        activeCorrelation = UUID()
-        activeStartedAt = ProcessInfo.processInfo.systemUptime
+        handsOver = updateCheck == .updatesInBackground && updater.automaticallyDownloadsUpdates
+        correlation = UUID()
+        startedAt = ProcessInfo.processInfo.systemUptime
         reportedTerminalOutcome = false
         record("sparkleCheck", outcome: .begin)
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        currentUpdateCorrelation = activeCorrelation
-        scheduledInstallCorrelation = nil
         record("sparkleUpdate", outcome: .ready, reason: "available")
     }
 
@@ -30,88 +39,21 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
         reportedTerminalOutcome = true
     }
 
-    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem,
-                 with request: NSMutableURLRequest) {
-        currentUpdateCorrelation = activeCorrelation
-        record("sparkleDownload", outcome: .begin)
-    }
-
-    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
-        currentUpdateCorrelation = activeCorrelation
-        record("sparkleDownload", outcome: .completed)
-    }
-
-    func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: any Error) {
-        record("sparkleDownload", outcome: .failed, error: error)
-    }
-
-    func userDidCancelDownload(_ updater: SPUUpdater) {
-        record("sparkleDownload", outcome: .cancelled, reason: "userCancelled")
+    func updater(_ updater: SPUUpdater, shouldProceedWithUpdate updateItem: SUAppcastItem,
+                 updateCheck: SPUUpdateCheck) throws {
+        guard handsOver else { return }
+        if let offer = updateItem.helperOffer {
+            updates?.downloadInBackground(offer, correlation: correlation)
+            record("sparkleCheck", outcome: .completed, reason: "download")
+        } else {
+            record("sparkleCheck", outcome: .failed, reason: "feedItem")
+        }
         reportedTerminalOutcome = true
-    }
-
-    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
-        record("sparkleExtract", outcome: .begin)
-    }
-
-    func updater(_ updater: SPUUpdater, didExtractUpdate item: SUAppcastItem) {
-        record("sparkleExtract", outcome: .completed)
-    }
-
-    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice,
-                 forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {
-        switch choice {
-        case .install:
-            scheduledInstallCorrelation = activeCorrelation ?? currentUpdateCorrelation
-            record("sparkleChoice", outcome: .handled, reason: "install")
-        case .dismiss:
-            record("sparkleChoice", outcome: .cancelled, reason: "dismiss")
-            currentUpdateCorrelation = nil
-        case .skip:
-            record("sparkleChoice", outcome: .skipped, reason: "skip")
-            currentUpdateCorrelation = nil
-        @unknown default:
-            record("sparkleChoice", outcome: .handled, reason: "unknown")
-        }
-    }
-
-    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
-                 immediateInstallationBlock: @escaping () -> Void) -> Bool {
-        let knownCorrelation = currentUpdateCorrelation ?? activeCorrelation
-        let correlation = knownCorrelation ?? UUID()
-        scheduledInstallCorrelation = correlation
-        record("sparkleInstall", outcome: .ready,
-               reason: knownCorrelation == nil ? "correlationUnknown" : "scheduledOnQuit",
-               correlation: correlation)
-        idleInstaller.schedule { [weak self] in
-            self?.record("sparkleInstall", outcome: .handled, reason: "idle", correlation: correlation)
-            immediateInstallationBlock()
-        }
-        return true
-    }
-
-    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        let knownCorrelation = scheduledInstallCorrelation ?? currentUpdateCorrelation ?? activeCorrelation
-        let correlation = knownCorrelation ?? UUID()
-        scheduledInstallCorrelation = correlation
-        currentUpdateCorrelation = nil
-        record("sparkleInstall", outcome: .begin,
-               reason: knownCorrelation == nil ? "correlationUnknown" : nil,
-               correlation: correlation)
-    }
-
-    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
-        let knownCorrelation = scheduledInstallCorrelation ?? currentUpdateCorrelation ?? activeCorrelation
-        let correlation = knownCorrelation ?? UUID()
-        record("sparkleRelaunch", outcome: .begin,
-               reason: knownCorrelation == nil ? "correlationUnknown" : nil,
-               correlation: correlation)
-        scheduledInstallCorrelation = nil
+        throw InkFlowUpdateHandOff()
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
-        idleInstaller.cancel()
-        record("sparkleCheck", outcome: .failed, error: error)
+        if !reportedTerminalOutcome { record("sparkleCheck", outcome: .failed, error: error) }
         reportedTerminalOutcome = true
     }
 
@@ -120,59 +62,126 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
         if !reportedTerminalOutcome {
             record("sparkleCheck", outcome: error == nil ? .completed : .failed, error: error)
         }
-        activeCorrelation = nil
-        activeStartedAt = nil
+        startedAt = nil
         reportedTerminalOutcome = false
     }
 
     private func record(_ event: StaticString, outcome: LocalDiagnosticEvent.Outcome,
-                        reason: StaticString? = nil, correlation: UUID? = nil,
-                        error: (any Error)? = nil) {
-        let knownCorrelation = correlation ?? activeCorrelation ?? currentUpdateCorrelation ?? scheduledInstallCorrelation
-        let resolvedCorrelation = knownCorrelation ?? UUID()
-        if knownCorrelation == nil && currentUpdateCorrelation == nil {
-            currentUpdateCorrelation = resolvedCorrelation
-        }
-        let elapsedMilliseconds = activeStartedAt.map { (ProcessInfo.processInfo.systemUptime - $0) * 1_000 }
-        IFUpdateDiagnostics.record(event: event, outcome: outcome,
-            reason: reason ?? (knownCorrelation == nil ? "correlationUnknown" : nil),
-            correlation: resolvedCorrelation, elapsedMilliseconds: elapsedMilliseconds, error: error)
+                        reason: StaticString? = nil, error: (any Error)? = nil) {
+        let elapsedMilliseconds = startedAt.map { (ProcessInfo.processInfo.systemUptime - $0) * 1_000 }
+        IFUpdateDiagnostics.record(event: event, outcome: outcome, reason: reason, correlation: correlation,
+                                   elapsedMilliseconds: elapsedMilliseconds, error: error)
     }
 }
 
 @MainActor
+private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWindow {
+    var install: (@MainActor (SUAppcastItem) -> Void)?
+    var skip: (@MainActor (SUAppcastItem) -> Void)?
+    private(set) var busy = false
+
+    override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
+            if choice == .skip { self?.skip?(appcastItem) }
+            guard choice == .install, let self else { return reply(choice) }
+            reply(.dismiss)
+            busy = true
+            install?(appcastItem)
+        }
+    }
+
+    override func dismissUpdateInstallation() {
+        if !busy { super.dismissUpdateInstallation() }
+    }
+
+    func downloadBegan(length: UInt64, cancel: @escaping @MainActor () -> Void) {
+        busy = true
+        showDownloadInitiated { cancel() }
+        showDownloadDidReceiveExpectedContentLength(length)
+    }
+
+    func downloadReceived(_ bytes: UInt64) {
+        showDownloadDidReceiveData(ofLength: bytes)
+    }
+
+    func downloadFinished() {
+        showDownloadDidStartExtractingUpdate()
+    }
+
+    func fail(_ message: String) {
+        busy = true
+        let error = NSError(domain: IFUpdateProduction.name, code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        RunLoop.main.perform {
+            MainActor.assumeIsolated { self.showUpdaterError(error) { self.dismiss() } }
+        }
+    }
+
+    func dismiss() {
+        busy = false
+        super.dismissUpdateInstallation()
+    }
+}
+
+@MainActor
+private func askPrivilegedHelper(_ file: FileHandle, _ signature: String,
+                                 _ completion: @escaping @MainActor (IFHelperReply) -> Void) {
+    let connection = NSXPCConnection(machServiceName: IFUpdateProduction.name, options: .privileged)
+    askHelper(connection, file, signature, completion)
+}
+
+@MainActor
 private final class InkFlowSparkleUpdaterHost {
-    let controller: SPUStandardUpdaterController
-    private let updaterDelegate: InkFlowSparkleUpdaterDelegate
+    let updater: SPUUpdater
+    private let driver: InkFlowUpdateUserDriver
+    private let delegate: InkFlowSparkleUpdaterDelegate
+    private let updates: IFHelperUpdates
 
     init() {
-        let updaterDelegate = InkFlowSparkleUpdaterDelegate()
-        self.updaterDelegate = updaterDelegate
-        controller = SPUStandardUpdaterController(startingUpdater: false,
-            updaterDelegate: updaterDelegate, userDriverDelegate: nil)
+        let delegate = InkFlowSparkleUpdaterDelegate()
+        let driver = InkFlowUpdateUserDriver(hostBundle: .main, delegate: nil)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: delegate)
+        let updates = IFHelperUpdates(
+            environment: .init(autoInstall: { [weak updater] in updater?.automaticallyDownloadsUpdates ?? false },
+                               install: askPrivilegedHelper),
+            idle: IFUpdateIdleInstaller())
+        driver.install = { [unowned driver] item in
+            updates.installNow(item.helperOffer, correlation: delegate.correlation, window: driver)
+        }
+        driver.skip = { updates.skip(version: $0.versionString) }
+        delegate.updates = updates
+        self.delegate = delegate
+        self.driver = driver
+        self.updater = updater
+        self.updates = updates
+    }
+
+    func start() {
+        guard let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              !publicKey.isEmpty else { return }
+        do { try updater.start() } catch { driver.fail(error.localizedDescription) }
+    }
+
+    func check() {
+        if driver.busy { return driver.showUpdateInFocus() }
+        guard updater.canCheckForUpdates else { return }
+        updater.checkForUpdates()
     }
 }
 
 @MainActor
 private func makeSparkleUpdaterAccess() -> IFUpdaterAccess {
     let host = InkFlowSparkleUpdaterHost()
-    let sparkleUpdater = host.controller.updater
+    let sparkleUpdater = host.updater
     let access = IFUpdaterAccess(
-        readAutomaticChecks: { [host] in host.controller.updater.automaticallyChecksForUpdates },
-        writeAutomaticChecks: { [host] in host.controller.updater.automaticallyChecksForUpdates = $0 },
-        readAutomaticDownloads: { [host] in host.controller.updater.automaticallyDownloadsUpdates },
-        writeAutomaticDownloads: { [host] in host.controller.updater.automaticallyDownloadsUpdates = $0 },
-        readAllowsAutomaticUpdates: { [host] in host.controller.updater.allowsAutomaticUpdates },
-        readCanCheckForUpdates: { [host] in host.controller.updater.canCheckForUpdates },
-        performCheckForUpdates: { [host] in
-            guard host.controller.updater.canCheckForUpdates else { return }
-            host.controller.updater.checkForUpdates()
-        },
-        performStartUpdater: { [host] in
-            guard let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
-                  !publicKey.isEmpty else { return }
-            host.controller.startUpdater()
-        }
+        readAutomaticChecks: { [host] in host.updater.automaticallyChecksForUpdates },
+        writeAutomaticChecks: { [host] in host.updater.automaticallyChecksForUpdates = $0 },
+        readAutomaticDownloads: { [host] in host.updater.automaticallyDownloadsUpdates },
+        writeAutomaticDownloads: { [host] in host.updater.automaticallyDownloadsUpdates = $0 },
+        readAllowsAutomaticUpdates: { [host] in host.updater.allowsAutomaticUpdates },
+        readCanCheckForUpdates: { [host] in host.updater.canCheckForUpdates },
+        performCheckForUpdates: { [host] in host.check() },
+        performStartUpdater: { [host] in host.start() }
     )
     for observation in [
         sparkleUpdater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak access] _, _ in
