@@ -25,7 +25,7 @@ reads the state file the user's steps write. Prepare also stops a process runnin
 `~/Library/Input Methods/InkFlow.app`, which postinstall deletes only after the swap succeeded. Preinstall requests a
 graceful application shutdown through the lifecycle tool so the incumbent app can run its termination
 handler. Postinstall removes the staging directory after either swap outcome. It contains the old
-app after success or the staged app after a failure. Errors raised before the swap say the installation is unchanged; later ones do not. The swap keeps the registered path continuously
+app after success or the staged app after a failure. Errors raised before the swap say the installation is unchanged; later ones do not. Installer refuses changes inside the staged bundle, so ownership (`root:wheel`, not group- or other-writable) comes from the payload and the scripts only swap. The swap keeps the registered path continuously
 present, which macOS 27's input menu requires, and the update never restarts the menu agent, because
 restarting it can make the input menu disappear. `refresh-menu.sh` is a separate current-user diagnostic
 for that agent.

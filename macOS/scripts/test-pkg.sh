@@ -37,6 +37,9 @@ cp macOS/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string 42 "$app/Contents/Info.plist"
 printf '#!/bin/sh\n' > "$app/Contents/MacOS/InkFlow"
 chmod +x "$app/Contents/MacOS/InkFlow"
+mkdir -p "$app/Contents/Resources"
+printf data > "$app/Contents/Resources/shared.dat"
+chmod 666 "$app/Contents/Resources/shared.dat"
 unsealed="$fixture/unsealed/InkFlow.app"
 mkdir -p "$fixture/unsealed"
 cp -R "$app" "$unsealed"
@@ -72,6 +75,8 @@ grep -Fq 'install-location="/Library/Application Support/io.damao.inkflow.instal
 grep -Fq 'auth="root"' "${component[0]}/PackageInfo"
 [[ -z "$(lsbom "${component[0]}/Bom" | awk -F'\t' '$3 != "0/0"')" ]] || fail
 [[ -z "$(bsdtar -tvf "${component[0]}/Payload" | awk '$3 != "0" || $4 != "0"')" ]] || fail
+[[ -z "$(bsdtar -tvf "${component[0]}/Payload" | awk 'substr($1, 6, 1) == "w" || substr($1, 9, 1) == "w"')" ]] || fail
+[[ -z "$(lsbom "${component[0]}/Bom" | awk -F'\t' '{ n = length($2) } substr($2, n - 1, 2) ~ /[2367]/')" ]] || fail
 grep -Fq 'relocatable="false"' "${component[0]}/PackageInfo"
 grep -Fq '<relocate/>' "${component[0]}/PackageInfo"
 
@@ -123,6 +128,7 @@ listing=$(ls -A "$scripts" | sort | tr '\n' ' ')
 grep -Fq 'fixture register-input-source' "$scripts/register-input-source"
 [[ $(<"$scripts/build-number") == 42 ]] || fail
 ! grep -Eq 'killall|pkill|kill ' "$scripts/preinstall" "$scripts/postinstall" || fail
+! grep -Eq 'chown|chmod' "$scripts/preinstall" "$scripts/postinstall" "$scripts/common" || fail
 
 export HOME="$fixture/home" EVENTS="$fixture/events"
 volume="$fixture/volume"
@@ -149,7 +155,7 @@ exec "$@"
 STUB
 cat > "$volume/usr/sbin/chown" <<'STUB'
 #!/bin/bash
-echo "chown:${RUN_AS:-root}:$*" >> "$EVENTS"
+echo "chown-called:$*" >> "$EVENTS"
 STUB
 cat > "$volume/usr/sbin/pkgutil" <<'STUB'
 #!/bin/bash
@@ -191,7 +197,6 @@ payload
 run postinstall > "$fixture/output" 2>&1
 cat > "$fixture/expected" <<EXPECTED
 tool:$me:$target --prepare-update $state 42
-chown:root:-R root:wheel $stage/InkFlow.app
 tool:root:$target --commit-update $stage/InkFlow.app 42
 legacy_present_at_swap=1
 pkgutil:$me:--forget io.damao.inputmethod.inkflow.pkg --volume $HOME
@@ -233,7 +238,6 @@ NOBODY=1 run preinstall > "$fixture/output" 2>&1
 payload
 NOBODY=1 run postinstall > "$fixture/output" 2>&1
 cat > "$fixture/expected" <<EXPECTED
-chown:root:-R root:wheel $stage/InkFlow.app
 tool:root:$target --commit-update $stage/InkFlow.app 42
 legacy_present_at_swap=1
 EXPECTED

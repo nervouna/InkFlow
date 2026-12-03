@@ -75,6 +75,7 @@ open(output, 'w', encoding='utf-8').write(
     '<body style="font: 13px -apple-system, sans-serif">\n' + body + '</body>\n</html>\n')
 PY
 ditto "$app" "$work/root/InkFlow.app"
+chmod -R go-w "$work/root/InkFlow.app"
 cp macOS/Package/common macOS/Package/preinstall macOS/Package/postinstall "$work/scripts/"
 printf '%s\n' "$build" > "$work/scripts/build-number"
 build_swift_product register-input-source "$work/scripts/register-input-source" release
