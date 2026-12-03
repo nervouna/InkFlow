@@ -13,6 +13,9 @@ observation and the request. Use the SDK's `4 * MAXPATHLEN` buffer size for `pro
 since its macro is unavailable in Swift. A prior installer may already have removed the old image.
 Launch Services can then identify the original installed URL for a graceful quit.
 
+The system can relaunch the old app between quit and swap. Finish quits every InkFlow process not running the new
+target executable, wherever its bundle now is, with no force kill; prepare also stops ones left in earlier staging folders.
+
 Atomically swap the incoming app with the old one so the installed path remains present. The old
 bundle remains at the candidate path. A first install uses an exclusive rename to prevent overwrite.
 Installer scripts run as the logged-in user with that user's home directory. Preinstall requests a
