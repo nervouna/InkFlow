@@ -33,4 +33,6 @@ for that agent.
 Local update checks process and input-source observations in the real login session. It checks for
 an installed-app replacement even when the helper exits before confirming success.
 
+The package also registers a root update helper that swaps the app the same way; see [the update helper](UpdateHelper.md).
+
 See [the packaging workflow](../DEVELOPMENT.md#building-the-installer-package) for the shell entry points.

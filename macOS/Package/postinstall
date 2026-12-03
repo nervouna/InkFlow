@@ -12,8 +12,16 @@ fail() {
   echo '墨流拼音安装未完成：请再次运行该安装包。' >&2
   exit 1
 }
+load_updater() {
+  "$root/usr/bin/install" -m 644 -o root -g wheel "$here/$label.plist" "$daemon" || return
+  "$root/bin/launchctl" bootout "system/$label" >/dev/null 2>&1 || true
+  "$root/bin/launchctl" bootstrap system "$daemon"
+}
 /bin/mkdir -p -m 755 "$root/Library/Input Methods" || fail
 "$tool" "$target" --commit-update "$stage/InkFlow.app" "$build" || fail
+if ! load_updater; then
+  echo "InkFlow's updater could not be loaded; automatic updates stay off until the package runs again." >&2
+fi
 if [[ -n $user ]]; then
   as_user /bin/rm -rf "$home/Library/Input Methods/InkFlow.app" || fail
   as_user "$root/usr/sbin/pkgutil" --forget io.damao.inputmethod.inkflow.pkg --volume "$home" >/dev/null 2>&1 || true

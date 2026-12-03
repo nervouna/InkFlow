@@ -49,6 +49,7 @@ ditto "$sparkle_framework_source" "$app/Contents/Frameworks/Sparkle.framework"
   exit 1
 }
 bash macOS/scripts/build-dictionary-worker.sh "$app/Contents/MacOS/InkFlowDictionaryWorker"
+build_swift_product InkFlowUpdater "$app/Contents/MacOS/InkFlowUpdater" release
 bash macOS/scripts/prepare-packaged-cache.sh "$app"
 INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/quality-metadata.sh "$app"
 [[ -s "$app/Contents/Resources/QualityBuild.json" ]] || { echo 'Build did not produce quality metadata.' >&2; exit 1; }

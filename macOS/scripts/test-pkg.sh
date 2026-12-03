@@ -124,7 +124,22 @@ pkgutil --expand "$fixture/placeholder.pkg" "$fixture/placeholder-expanded"
 scripts="${component[0]}/Scripts"
 for file in preinstall postinstall register-input-source; do [[ -x "$scripts/$file" ]] || fail; done
 listing=$(ls -A "$scripts" | sort | tr '\n' ' ')
-[[ $listing == 'build-number common postinstall preinstall register-input-source ' ]] || fail
+label=io.damao.inputmethod.inkflow.updater
+[[ $listing == "build-number common $label.plist postinstall preinstall register-input-source " ]] || fail
+daemon_plist="$scripts/$label.plist"
+source_plist="$(cd "$scripts" && pwd)/$label.plist"
+cmp "$daemon_plist" "macOS/Package/$label.plist" || fail
+plutil -lint "$daemon_plist" >/dev/null
+[[ $(plutil -extract Label raw "$daemon_plist") == "$label" ]] || fail
+program='/Library/Input Methods/InkFlow.app/Contents/MacOS/InkFlowUpdater'
+[[ $(plutil -extract Program raw "$daemon_plist") == "$program" ]] || fail
+[[ $(/usr/libexec/PlistBuddy -c "Print :MachServices:$label" "$daemon_plist") == true ]] || fail
+[[ $(plutil -extract MachServices raw "$daemon_plist") == "$label" ]] || fail
+[[ $(plutil -extract AssociatedBundleIdentifiers.0 raw "$daemon_plist") == io.damao.inputmethod.inkflow ]] || fail
+[[ $(plutil -extract AssociatedBundleIdentifiers raw "$daemon_plist") == 1 ]] || fail
+for key in RunAtLoad KeepAlive StandardOutPath StandardErrorPath ProgramArguments; do
+  ! plutil -extract "$key" raw "$daemon_plist" >/dev/null 2>&1 || fail
+done
 grep -Fq 'fixture register-input-source' "$scripts/register-input-source"
 [[ $(<"$scripts/build-number") == 42 ]] || fail
 ! grep -Eq 'killall|pkill|kill ' "$scripts/preinstall" "$scripts/postinstall" || fail
@@ -133,7 +148,8 @@ grep -Fq 'fixture register-input-source' "$scripts/register-input-source"
 export HOME="$fixture/home" EVENTS="$fixture/events"
 volume="$fixture/volume"
 me=$(id -un)
-mkdir -p "$volume/dev" "$volume/usr/bin" "$volume/usr/sbin" "$volume/bin" "$volume/Library/Application Support"
+mkdir -p "$volume/dev" "$volume/usr/bin" "$volume/usr/sbin" "$volume/bin" "$volume/Library/Application Support" \
+  "$volume/Library/LaunchDaemons"
 : > "$volume/dev/console"
 cat > "$volume/usr/bin/stat" <<'STUB'
 #!/bin/bash
@@ -148,10 +164,25 @@ exec "$@"
 STUB
 cat > "$volume/bin/launchctl" <<'STUB'
 #!/bin/bash
-[[ "$1" == asuser ]] || exit 64
-export SESSION=aqua
-shift 2
-exec "$@"
+case "$1" in
+  asuser) export SESSION=aqua; shift 2; exec "$@" ;;
+  bootout)
+    echo "launchctl:$*" >> "$EVENTS"
+    [[ -z "${BOOTOUT_FAILURE:-}" ]] ;;
+  bootstrap)
+    echo "launchctl:$*" >> "$EVENTS"
+    echo "loaded_after_swap=$([[ "$(<"$TARGET/Contents/marker")" == new ]] && echo 1 || echo 0)" >> "$EVENTS"
+    echo "loaded_plist_matches=$(cmp -s "$3" "$PLIST" && echo 1 || echo 0)" >> "$EVENTS"
+    [[ -z "${LOAD_FAILURE:-}" ]] ;;
+  *) exit 64 ;;
+esac
+STUB
+cat > "$volume/usr/bin/install" <<'STUB'
+#!/bin/bash
+echo "install:$*" >> "$EVENTS"
+[[ "${INSTALL_FAILURE:-}" != 1 ]] || exit 1
+[[ "$1 $2 $3 $4 $5 $6" == '-m 644 -o root -g wheel' ]] || exit 64
+exec /usr/bin/install -m "$2" "$7" "$8"
 STUB
 cat > "$volume/usr/sbin/chown" <<'STUB'
 #!/bin/bash
@@ -164,6 +195,8 @@ STUB
 chmod +x "$volume"/usr/bin/* "$volume"/usr/sbin/* "$volume/bin/launchctl"
 target="$volume/Library/Input Methods/InkFlow.app"
 stage="$volume/Library/Application Support/io.damao.inkflow.installer"
+daemon="$volume/Library/LaunchDaemons/$label.plist"
+export TARGET="$target" PLIST="$daemon_plist"
 legacy="$HOME/Library/Input Methods/InkFlow.app"
 state="$HOME/Library/Caches/io.damao.inkflow.installer/state.json"
 data="$HOME/Library/Application Support/InkFlow/dictionary.db"
@@ -177,7 +210,7 @@ payload() {
   printf new > "$stage/InkFlow.app/Contents/marker"
 }
 reset() {
-  rm -rf "$stage" "$target" "$HOME/Library/Input Methods" "$HOME/Library/Caches"
+  rm -rf "$stage" "$target" "$daemon" "$HOME/Library/Input Methods" "$HOME/Library/Caches"
   mkdir -p "$legacy/Contents" "$target/Contents" "$stage"
   printf old > "$target/Contents/marker"
   : > "$EVENTS"
@@ -199,6 +232,11 @@ cat > "$fixture/expected" <<EXPECTED
 tool:$me:$target --prepare-update $state 42
 tool:root:$target --commit-update $stage/InkFlow.app 42
 legacy_present_at_swap=1
+install:-m 644 -o root -g wheel $source_plist $daemon
+launchctl:bootout system/$label
+launchctl:bootstrap system $daemon
+loaded_after_swap=1
+loaded_plist_matches=1
 pkgutil:$me:--forget io.damao.inputmethod.inkflow.pkg --volume $HOME
 tool:$me:$target --finish-update $state
 legacy_present_at_finish=0
@@ -207,6 +245,9 @@ diff "$EVENTS" "$fixture/expected" >&2 || fail
 swapped
 [[ ! -e "$legacy" && ! -e "$stage" && ! -e "$state" && -d "$HOME/Library/Input Methods" ]] || fail
 [[ "$(stat -f %Lp "$target")" == 755 ]] || fail
+cmp "$daemon" "$daemon_plist" || fail
+[[ "$(stat -f %Lp "$daemon")" == 644 ]] || fail
+[[ ! -s "$fixture/output" ]] || fail
 
 reset
 payload
@@ -221,7 +262,8 @@ payload
 untouched
 [[ "$(wc -l < "$fixture/output")" -eq 1 ]] || fail
 grep -Fq '再次运行' "$fixture/output"
-! grep -q 'finish-update\|pkgutil' "$EVENTS" || fail
+! grep -q 'finish-update\|pkgutil\|install:\|launchctl' "$EVENTS" || fail
+[[ ! -e "$daemon" ]] || fail
 
 reset
 run preinstall > /dev/null 2>&1
@@ -233,6 +275,35 @@ swapped
 grep -Fq '再次运行' "$fixture/output"
 
 reset
+run preinstall > /dev/null 2>&1
+payload
+LOAD_FAILURE=1 run postinstall > "$fixture/output" 2>&1 || fail
+swapped
+[[ "$(wc -l < "$fixture/output")" -eq 1 ]] || fail
+grep -Fq 'updater could not be loaded' "$fixture/output"
+grep -Fxq "launchctl:bootstrap system $daemon" "$EVENTS" || fail
+grep -Fxq "tool:$me:$target --finish-update $state" "$EVENTS" || fail
+[[ ! -e "$legacy" && ! -e "$stage" && ! -e "$state" ]] || fail
+
+reset
+run preinstall > /dev/null 2>&1
+payload
+INSTALL_FAILURE=1 run postinstall > "$fixture/output" 2>&1 || fail
+swapped
+[[ "$(wc -l < "$fixture/output")" -eq 1 ]] || fail
+grep -Fq 'updater could not be loaded' "$fixture/output"
+! grep -q 'launchctl:bootstrap' "$EVENTS" || fail
+grep -Fxq "tool:$me:$target --finish-update $state" "$EVENTS" || fail
+[[ ! -e "$daemon" && ! -e "$legacy" && ! -e "$stage" && ! -e "$state" ]] || fail
+
+reset
+run preinstall > /dev/null 2>&1
+payload
+BOOTOUT_FAILURE=1 run postinstall > "$fixture/output" 2>&1 || fail
+[[ ! -s "$fixture/output" ]] || fail
+grep -Fxq "launchctl:bootstrap system $daemon" "$EVENTS" || fail
+
+reset
 NOBODY=1 run preinstall > "$fixture/output" 2>&1
 [[ ! -e "$stage" ]] || fail
 payload
@@ -240,6 +311,11 @@ NOBODY=1 run postinstall > "$fixture/output" 2>&1
 cat > "$fixture/expected" <<EXPECTED
 tool:root:$target --commit-update $stage/InkFlow.app 42
 legacy_present_at_swap=1
+install:-m 644 -o root -g wheel $source_plist $daemon
+launchctl:bootout system/$label
+launchctl:bootstrap system $daemon
+loaded_after_swap=1
+loaded_plist_matches=1
 EXPECTED
 [[ "$(<"$EVENTS")" == "$(<"$fixture/expected")" ]] || fail
 swapped

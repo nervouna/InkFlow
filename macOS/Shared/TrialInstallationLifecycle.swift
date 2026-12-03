@@ -168,7 +168,7 @@ struct IFTrialFinish {
 
 extension NSRunningApplication: IFTrialInstalledProcess {}
 
-@MainActor final class IFTrialSystemProcesses: IFTrialProcessOperations {
+@MainActor package final class IFTrialSystemProcesses: IFTrialProcessOperations {
     private let application: (pid_t) -> (any IFTrialInstalledProcess)?
     private let installedApplications: () -> [any IFTrialInstalledProcess]
     private let terminationTimeout: Duration
@@ -188,7 +188,9 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         self.terminationTimeout = terminationTimeout
     }
 
-    static func executablePath(_ pid: Int32) -> String? {
+    package convenience init() { self.init(legacy: nil) }
+
+    nonisolated package static func executablePath(_ pid: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
@@ -216,7 +218,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         Self.owns(path: path, target: target) || legacy.map { Self.owns(path: path, target: $0) } == true
     }
 
-    func installedPIDs(at target: URL) throws -> [Int32] {
+    package func installedPIDs(at target: URL) throws -> [Int32] {
         var pids: [Int32] = []
         for app in installedApplications() where !IFInstallationProcessLifecycle.hasExited(
             applicationTerminated: app.isTerminated, processID: app.processIdentifier
@@ -233,7 +235,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         return pids
     }
 
-    func stop(_ pids: [Int32], at target: URL) async throws {
+    package func stop(_ pids: [Int32], at target: URL) async throws {
         var apps: [any IFTrialInstalledProcess] = []
         for pid in pids {
             guard let app = application(pid) else {
@@ -254,7 +256,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         try await terminate(apps, unchanged: true)
     }
 
-    func stopStale(at target: URL) async throws {
+    package func stopStale(at target: URL) async throws {
         let expected = target.appendingPathComponent("Contents/MacOS/InkFlow").standardizedFileURL.path
         let stale = installedApplications().filter { app in
             !IFInstallationProcessLifecycle.hasExited(applicationTerminated: app.isTerminated,
@@ -275,7 +277,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         }
     }
 
-    func launchAndVerify(at target: URL, excluding: [Int32]) async throws -> Int32 {
+    package func launchAndVerify(at target: URL, excluding: [Int32]) async throws -> Int32 {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         let app = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration)

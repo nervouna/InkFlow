@@ -68,6 +68,18 @@ if grep -Fqx "$sparkle_dependency" <<< "$worker_libraries"; then
   echo 'Sparkle must be linked only by InkFlowApp, not the dictionary worker.' >&2
   exit 1
 fi
+updater="$app/Contents/MacOS/InkFlowUpdater"
+[[ -x "$updater" ]] || {
+  echo 'Missing InkFlowUpdater.' >&2
+  exit 1
+}
+xcrun lipo "$updater" -verify_arch arm64
+updater_libraries=$(otool -L "$updater" | awk 'NR>1 && /^\t/ {print $1}')
+updater_outside=$(grep -Ev '^(/usr/lib/|/System/Library/)' <<< "$updater_libraries" || true)
+[[ -z "$updater_outside" ]] || {
+  echo 'InkFlowUpdater must link only /usr/lib and /System/Library.' >&2
+  exit 1
+}
 codesign --verify --deep --strict "$sparkle_framework"
 for binary in "$app_binary" "$app/Contents/MacOS/InkFlowDictionaryWorker" "$librime" "$sparkle_binary"; do
   xcrun lipo "$binary" -verify_arch arm64
