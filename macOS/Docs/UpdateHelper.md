@@ -47,16 +47,16 @@ injected, so `test.sh settings` runs it without Sparkle, the network or launchd.
   the same version is used instead of a new one. A failure appears in Sparkle's error window, opened from
   `RunLoop.main.perform` because the alert is modal: the helper does not answer
   (`更新助手没有响应，请重新运行墨流的安装包。`), it refuses (`更新没有安装，墨流保持原样。`), or the download fails
-  (the system's text). Cancel in the progress window stops the download. Once the file is complete and sent,
-  the window switches to Sparkle's extracting text, which disables Cancel until the helper quits InkFlow.
+  (the system's text). Cancel in the progress window stops the download. Until then `立即检查更新…` only brings that
+  window forward, because another check would clear Sparkle's shared cancel handler. Once the file is complete and
+  sent, the window switches to Sparkle's extracting text, which disables Cancel until the helper quits InkFlow.
 - **The file.** The downloader opens it inside the session delegate and unlinks it at once, so nothing stays on disk
   after a quit. The read position is set to the start before each request.
 - **XPC.** `askHelper` (`InkFlowCore`, `HelperConnection.swift`) takes the connection `main.swift` opens with
   `NSXPCConnection(machServiceName:options: .privileged)`, without a requirement on the helper. It is `nonisolated` and
   its handlers are `@Sendable`, because XPC calls them on a private queue; a main-actor handler traps there. Each answer
-  is handed to the main queue once. The helper quits InkFlow first, so
-  InkFlow usually ends before any reply. A lost connection counts as a failure only if InkFlow is still running to
-  report it.
+  is handed to the main queue once. The helper quits InkFlow first, so InkFlow usually ends before any reply. A lost
+  connection counts as a failure only if InkFlow is still running to report it.
 - **Diagnostics.** `update` events for the check (`sparkleCheck`), the download (`updateDownload`) and the
   installation (`updateInstall`), one correlation per update, no URL or signature. `updateInstall` `begin` is the
   last event of a normal update; the next start has the higher build. A failure is recorded only if the helper

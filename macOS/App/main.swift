@@ -78,12 +78,12 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
 private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWindow {
     var install: (@MainActor (SUAppcastItem) -> Void)?
     var skip: (@MainActor (SUAppcastItem) -> Void)?
-    private var busy = false
+    private(set) var busy = false
 
     override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
-            if choice == .skip, let item = self?.skip { item(appcastItem) }
+            if choice == .skip { self?.skip?(appcastItem) }
             guard choice == .install, let self else { return reply(choice) }
             reply(.dismiss)
             busy = true
@@ -161,6 +161,12 @@ private final class InkFlowSparkleUpdaterHost {
               !publicKey.isEmpty else { return }
         do { try updater.start() } catch { driver.fail(error.localizedDescription) }
     }
+
+    func check() {
+        if driver.busy { return driver.showUpdateInFocus() }
+        guard updater.canCheckForUpdates else { return }
+        updater.checkForUpdates()
+    }
 }
 
 @MainActor
@@ -174,10 +180,7 @@ private func makeSparkleUpdaterAccess() -> IFUpdaterAccess {
         writeAutomaticDownloads: { [host] in host.updater.automaticallyDownloadsUpdates = $0 },
         readAllowsAutomaticUpdates: { [host] in host.updater.allowsAutomaticUpdates },
         readCanCheckForUpdates: { [host] in host.updater.canCheckForUpdates },
-        performCheckForUpdates: { [host] in
-            guard host.updater.canCheckForUpdates else { return }
-            host.updater.checkForUpdates()
-        },
+        performCheckForUpdates: { [host] in host.check() },
         performStartUpdater: { [host] in host.start() }
     )
     for observation in [
