@@ -331,6 +331,7 @@ private struct Fixture {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             let copy = directory + "/InkFlow"
             try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: copy)
+            try sign(copy)
             let child = Process()
             child.executableURL = URL(fileURLWithPath: copy)
             child.arguments = ["60"]
@@ -346,6 +347,7 @@ private struct Fixture {
         try check(IFUpdateSessions.users(running: wanted) == [getuid()], "the user running the path is found")
         try check(IFUpdateSessions.users(running: other) == [getuid()], "the other copy is found at its own path only")
         try check(IFUpdateSessions.users(running: scratch + "/wanted/Other").isEmpty, "a name alone finds nothing")
+        try check(children.allSatisfy(\.isRunning), "the copies were running while they were looked up")
 
         try check(IFUpdateSessions.command(uid: 501, helper: "/h", step: "--quit")
                   == ["asuser", "501", "/usr/bin/sudo", "-u", "#501", "-H", "/h", "--quit"], "session command")
