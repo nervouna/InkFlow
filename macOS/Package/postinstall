@@ -17,7 +17,7 @@ fail() {
 /bin/chmod -R go-w "$stage/InkFlow.app" || fail
 "$tool" "$target" --commit-update "$stage/InkFlow.app" "$build" || fail
 if [[ -n $user ]]; then
-  as_user /bin/rm -rf "$home/Library/Input Methods/InkFlow.app"
+  as_user /bin/rm -rf "$home/Library/Input Methods/InkFlow.app" || fail
   as_user "$root/usr/sbin/pkgutil" --forget io.damao.inputmethod.inkflow.pkg --volume "$home" >/dev/null 2>&1 || true
   as_user "$tool" "$target" --finish-update "$state" || fail
 fi

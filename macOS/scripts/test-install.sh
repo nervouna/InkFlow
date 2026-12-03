@@ -130,6 +130,11 @@ chmod +x "$fixture/bin/"* "$repo/macOS/scripts/"*.sh "$repo/build/register-input
 export TEST_IDENTITY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 export EVENTS="$fixture/events" HOME="$fixture/home" PATH="$fixture/bin:$PATH"
 install() { (cd "$repo" && INKFLOW_SIGN_IDENTITY="$TEST_IDENTITY" bash macOS/scripts/install.sh "$@"); }
+assert_no_persistent_backups() {
+  local backups=("$repo/build/backups"/installation.*)
+  [[ ${#backups[@]} -eq 0 ]] || fail
+}
+shopt -s nullglob
 library="$fixture/Library"
 target="$library/Input Methods/InkFlow.app"
 stage="$library/Application Support/io.damao.inkflow.installer"
@@ -189,6 +194,7 @@ grep '^sudo:' "$EVENTS" > "$fixture/actual"
 diff "$fixture/actual" "$fixture/expected" >&2 || fail
 grep -Fxq "chown:-R root:wheel $stage" "$EVENTS"
 grep -Fxq "commit:$target:$stage/InkFlow.app:7" "$EVENTS"
+assert_no_persistent_backups
 
 install_old
 : > "$EVENTS"
@@ -196,6 +202,7 @@ install_old
 installed_old
 [[ -d "$legacy" ]] || fail
 ! grep -q '^register:\|^commit:\|^pkgutil:' "$EVENTS" || fail
+assert_no_persistent_backups
 
 install_old
 : > "$EVENTS"
@@ -203,6 +210,7 @@ install_old
 installed_old
 [[ -d "$legacy" ]] || fail
 ! grep -q '^pkgutil:\|:--finish-update' "$EVENTS" || fail
+assert_no_persistent_backups
 
 for phase in source staged installed; do
   install_old
@@ -273,6 +281,7 @@ if grep -Fxq refresh "$EVENTS"; then
 fi
 grep -Fq '原输入源状态已恢复' "$fixture/output"
 ! grep -Fq '请注销并重新登录一次' "$fixture/output" || fail
+assert_no_persistent_backups
 
 : > "$EVENTS"
 INPUT_SOURCE_UNCONFIRMED=1 install --developer-id > "$fixture/output" 2>&1
@@ -281,6 +290,7 @@ grep -Fq 'Installed and verified fresh process' "$fixture/output"
 grep -Fq '编辑中确认已添加墨流拼音' "$fixture/output"
 ! grep -Fq '原输入源状态已恢复' "$fixture/output" || fail
 [[ ! -e "$stage" ]] || fail
+assert_no_persistent_backups
 [[ "$(<"$data")" == 'personal data' ]] || fail
 [[ -z "$(ls -A "$(dirname "$data")" | grep -v '^dictionary.db$')" ]] || fail
 

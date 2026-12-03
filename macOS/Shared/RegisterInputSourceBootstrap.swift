@@ -51,7 +51,7 @@ package enum IFRegisterInputSourceBootstrap {
     package static let installedTarget = URL(fileURLWithPath: "/Library/Input Methods/InkFlow.app")
 
     package static func isAllowedTarget(_ url: URL) -> Bool {
-        url.standardizedFileURL == installedTarget
+        url.standardizedFileURL.path == installedTarget.path
     }
 
     @MainActor private static func trialUpdate(_ arguments: [String]) async throws {
