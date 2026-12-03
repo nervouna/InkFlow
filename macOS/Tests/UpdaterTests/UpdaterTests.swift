@@ -19,6 +19,13 @@ private final class Events: @unchecked Sendable {
     func add(_ entry: String) { lock.withLock { entries.append(entry) } }
 }
 
+private final class Hook: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (@Sendable () -> Void)?
+    func set(_ new: @escaping @Sendable () -> Void) { lock.withLock { action = new } }
+    func run() { lock.withLock { action }?() }
+}
+
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
@@ -76,7 +83,7 @@ private struct Fixture {
     let events = Events()
 
     init(users: [uid_t] = [], declineQuit: uid_t? = nil, failStart: Bool = false,
-         requirement: String = testRequirement) throws {
+         requirement: String = testRequirement, onQuit: Hook = Hook()) throws {
         scratch = try makeScratch()
         let user = String(cString: getpwuid(getuid()).pointee.pw_name)
         var groups = [gid_t](repeating: 0, count: 64)
@@ -96,6 +103,7 @@ private struct Fixture {
             sessions: IFUpdateSessions(
                 users: { users },
                 quit: { [events, target] uid in
+                    onQuit.run()
                     events.add("quit \(uid) build \(buildNumber(target))")
                     return uid != declineQuit
                 },
@@ -217,6 +225,7 @@ private struct Fixture {
         try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", renamed, zip])
         try fixture.expectRefusal(try fixture.request(try Data(contentsOf: URL(fileURLWithPath: zip))),
                                   "no InkFlow.app directory", "archive without InkFlow.app")
+        try check(fixture.events.all.isEmpty, "no session was touched: \(fixture.events.all)")
     }
 
     static func nothingBeforeSignature() throws {
@@ -275,6 +284,7 @@ private struct Fixture {
         defer { try? FileManager.default.removeItem(atPath: fixture.scratch) }
         try fixture.expectRefusal(try fixture.request(try fixture.archive()), "code signature",
                                   "ad hoc signature with InkFlow's identifier")
+        try check(fixture.events.all.isEmpty, "no session was touched: \(fixture.events.all)")
         try check(IFUpdateProduction.requirement.contains("T7976FL2LP") && IFUpdateProduction.target
                   == "/Library/Input Methods/InkFlow.app" && IFUpdateProduction.stage
                   == "/Library/Application Support/io.damao.inputmethod.inkflow.updater", "production constants")
@@ -362,12 +372,37 @@ private struct Fixture {
         try check(finished.count == 2, "idle finishes a process nobody asked")
     }
 
+    static func callerGone() throws {
+        let hook = Hook()
+        let fixture = try Fixture(users: [501], onQuit: hook)
+        defer { try? FileManager.default.removeItem(atPath: fixture.scratch) }
+        let finished = Counter()
+        let service = IFUpdaterService(installation: fixture.installation, finish: { finished.add() })
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = service
+        listener.resume()
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: IFUpdaterProtocol.self)
+        connection.resume()
+        nonisolated(unsafe) let client = connection
+        hook.set { client.invalidate() }
+        let data = try fixture.archive()
+        let file = fixture.scratch + "/gone.zip"
+        try data.write(to: URL(fileURLWithPath: file))
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: file))
+        let proxy = connection.remoteObjectProxyWithErrorHandler { _ in }
+        (proxy as? IFUpdaterProtocol)?.install(handle, signature: try fixture.signature(data)) { _ in }
+        for _ in 0..<200 where finished.count == 0 { usleep(50_000) }
+        try check(buildNumber(fixture.target) == "7", "installed although the caller quit meanwhile")
+        try check(finished.count == 1, "the process finishes although the caller is gone")
+    }
+
     static func main() throws {
         let cases: [(String, () throws -> Void)] = [
             ("valid installation", validInstallation), ("refusals", refusals), ("archive shapes", archiveShapes),
             ("nothing before the signature", nothingBeforeSignature), ("leftover staging", leftoverStage),
             ("session outcomes", sessionOutcomes), ("production requirement", productionRequirement),
-            ("processes", processes), ("service", service),
+            ("processes", processes), ("service", service), ("caller gone", callerGone),
         ]
         for (name, body) in cases {
             do { try body() }
