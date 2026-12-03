@@ -75,14 +75,16 @@ open(output, 'w', encoding='utf-8').write(
     '<body style="font: 13px -apple-system, sans-serif">\n' + body + '</body>\n</html>\n')
 PY
 ditto "$app" "$work/root/InkFlow.app"
-cp macOS/Package/preinstall macOS/Package/postinstall "$work/scripts/"
+chmod -R go-w "$work/root/InkFlow.app"
+cp macOS/Package/common macOS/Package/preinstall macOS/Package/postinstall "$work/scripts/"
 printf '%s\n' "$build" > "$work/scripts/build-number"
 build_swift_product register-input-source "$work/scripts/register-input-source" release
 if [[ -n "$app_identity" ]]; then
   codesign --force --options runtime --timestamp --sign "$app_identity" "$work/scripts/register-input-source"
 fi
 pkgbuild --root "$work/root" --component-plist macOS/Package/component.plist --scripts "$work/scripts" \
-  --identifier io.damao.inputmethod.inkflow.pkg --version "$version" --install-location 'Library/Caches/io.damao.inkflow.installer' --compression legacy \
+  --identifier io.damao.inputmethod.inkflow.pkg --version "$version" --compression legacy \
+  --install-location '/Library/Application Support/io.damao.inkflow.installer' \
   "$work/component.pkg"
 pkgutil --expand "$work/component.pkg" "$work/component"
 find "$work/component/Scripts" -name '._*' -delete

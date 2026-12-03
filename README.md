@@ -10,23 +10,25 @@ ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release �
 
 安装已发布版本：
 
-1. 从 [最新版本下载页面](https://github.com/nervouna/InkFlow/releases/latest) 下载 `InkFlow-<版本>-<构建号>-arm64.pkg`，双击打开并按提示安装。安装包经过签名和公证，只为当前用户安装到 `~/Library/Input Methods`，不需要管理员密码。
+1. 从 [最新版本下载页面](https://github.com/nervouna/InkFlow/releases/latest) 下载 `InkFlow-<版本>-<构建号>-arm64.pkg`，双击打开并按提示安装。安装包经过签名和公证，安装到 `/Library/Input Methods`，需要管理员密码，结束时要求注销并重新登录一次。
 2. 首次安装：在「系统设置 → 键盘 → 文本输入 → 编辑」中添加「墨流拼音」（英文系统显示 InkFlow Pinyin），再从菜单栏输入菜单选择。
 
 ### 更新
 
-已安装的墨流通过内置更新（Sparkle）升级，无需重新运行安装包。在「设置 → 更新」中可以开启每日检查，或点按「立即检查更新…」。
+已安装的墨流通过内置更新（Sparkle）升级，安装时需要管理员密码，不需要注销。在「设置 → 更新」中可以开启每日检查，或点按「立即检查更新…」。
+
+0.7.8 及更早版本安装在 `~/Library/Input Methods`，内置更新无法把它移到 `/Library`：请运行一次安装包并注销重新登录。安装包会退出旧副本，在换入新版本后删除 `~/Library/Input Methods/InkFlow.app`，忘记旧安装记录，并恢复原有的输入源设置；个人词库和设置不受影响。
 
 ### 恢复
 
-更新失败、墨流没有启动或安装中途被打断时，从[最新版本下载页面](https://github.com/nervouna/InkFlow/releases/latest)重新下载安装包并再次运行即可。安装包会先正常退出正在运行的墨流，替换应用后重新启动，并恢复原有的输入源设置。个人词库和设置保存在 `~/Library/Application Support/InkFlow/`，安装包不会改动。
+更新失败、墨流没有启动或安装中途被打断时，从[最新版本下载页面](https://github.com/nervouna/InkFlow/releases/latest)重新下载安装包并再次运行即可。安装包会先正常退出正在运行的墨流，替换 `/Library/Input Methods/InkFlow.app` 后重新启动，并恢复原有的输入源设置。安装在换入新版本之前失败时，原有的副本保持不变。个人词库和设置保存在 `~/Library/Application Support/InkFlow/`，安装包不会改动。
 
 ### 卸载
 
 1. 在「系统设置 → 键盘 → 文本输入 → 编辑」中移除「墨流拼音」。
-2. 删除 `~/Library/Input Methods/InkFlow.app`；若墨流仍在运行，在「活动监视器」中退出它，或注销后重新登录。
+2. 删除 `/Library/Input Methods/InkFlow.app`（需要管理员密码；0.7.8 及更早版本是 `~/Library/Input Methods/InkFlow.app`）；若墨流仍在运行，在「活动监视器」中退出它，或注销后重新登录。
 3. 可选：删除 `~/Library/Application Support/InkFlow`。这会清除用户词典、自定义短语、设置和质量记录；如需保留，先在设置的「备份与恢复」中导出。
-4. 清除安装记录：`pkgutil --volume ~ --forget io.damao.inputmethod.inkflow.pkg`。安装记录保存在 `~/Library/Receipts`，可先用 `pkgutil --volume ~ --pkgs` 确认记录存在。
+4. 清除安装记录：`sudo pkgutil --forget io.damao.inputmethod.inkflow.pkg`。可先用 `pkgutil --pkgs` 确认记录存在。
 
 ## 日常输入
 
@@ -56,7 +58,7 @@ ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release �
 - **AI 服务**：保存 BYOK 服务配置；可开启智能预测、调整触发时延，按 `Tab` 采纳建议。
 - **语音**：准备本机中文识别；可开启语音润色并配置共用的 AI 服务，失败时保留原文。
 - **词库**：检查并安装词库更新。下载需要联网，更新在当前输入结束后启用。
-- **更新**：可选择每日检查新版本；开启「自动下载并安装更新」后，墨流自动下载更新，在 Mac 闲置 10 分钟且没有正在输入的内容时安装并重新启动输入法。也可手动检查。
+- **更新**：可选择每日检查新版本；开启「自动下载更新」后，墨流自动下载更新，安装时需要管理员密码。也可手动检查。
 
 ## 数据与联网
 

@@ -48,16 +48,38 @@ package enum IFRegisterInputSourceBootstrap {
         }
     }
 
+    package static let installedTarget = URL(fileURLWithPath: "/Library/Input Methods/InkFlow.app")
+
+    package static func isAllowedTarget(_ url: URL) -> Bool {
+        url.standardizedFileURL.path == installedTarget.path
+    }
+
     @MainActor private static func trialUpdate(_ arguments: [String]) async throws {
-        let prepare = arguments[2] == "--prepare-update"
-        guard arguments.count == (prepare ? 5 : 4) else {
-            throw IFInputError.unavailable("Usage: register-input-source target --prepare-update state.json build | target --commit-update state.json | target --finish-update state.json")
+        let prepare = arguments[2] == "--prepare-update", commit = arguments[2] == "--commit-update"
+        guard arguments.count == (prepare || commit ? 5 : 4) else {
+            throw IFInputError.unavailable(
+                "Usage: register-input-source target --prepare-update state.json build"
+                + " | target --commit-update candidate build | target --finish-update state.json")
         }
         let target = URL(fileURLWithPath: arguments[1]).standardizedFileURL
-        let allowed = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods/InkFlow.app")
-        guard target == allowed else { throw IFInputError.unavailable("trial install must target current user's installed InkFlow.app") }
+        guard isAllowedTarget(target) else {
+            throw IFInputError.unavailable("installation must target /Library/Input Methods/InkFlow.app")
+        }
+        if commit {
+            let candidate = URL(fileURLWithPath: arguments[3])
+            guard let bundle = Bundle(url: candidate), bundle.bundleIdentifier == IFInputIdentity.bundleID,
+                  bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String == arguments[4] else {
+                throw IFInputError.unavailable("candidate identity differs from the expected build")
+            }
+            try IFAtomicAppReplacement.replace(candidate: candidate, target: target)
+            print("application_replaced_atomically=1")
+            return
+        }
         let stateURL = URL(fileURLWithPath: arguments[3])
-        let lifecycle = IFTrialInstallation(sources: IFSystemInputSources(), processes: IFTrialSystemProcesses())
+        let legacy = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Input Methods/InkFlow.app")
+        let lifecycle = IFTrialInstallation(
+            sources: IFSystemInputSources(), processes: IFTrialSystemProcesses(legacy: legacy))
         if prepare {
             let build = arguments[4]
             guard !build.isEmpty else { throw IFInputError.unavailable("expected build number") }
@@ -66,17 +88,6 @@ package enum IFRegisterInputSourceBootstrap {
             print("old_processes_stopped=\(state.oldPIDs.map(String.init).joined(separator: ","))")
         } else {
             let state = try JSONDecoder().decode(IFTrialInstallationState.self, from: Data(contentsOf: stateURL))
-            if arguments[2] == "--commit-update" {
-                let candidate = stateURL.deletingLastPathComponent().appendingPathComponent("InkFlow.app")
-                guard state.target == target.path,
-                      let bundle = Bundle(url: candidate), bundle.bundleIdentifier == IFInputIdentity.bundleID,
-                      bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String == state.build else {
-                    throw IFInputError.unavailable("prepared candidate identity differs from installation state")
-                }
-                try IFAtomicAppReplacement.replace(candidate: candidate, target: target)
-                print("application_replaced_atomically=1")
-                return
-            }
             guard let bundle = Bundle(url: target), bundle.bundleIdentifier == IFInputIdentity.bundleID,
                   let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
                 throw IFInputError.unavailable("installed candidate identity")

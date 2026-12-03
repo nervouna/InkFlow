@@ -30,39 +30,49 @@ if [[ "$mode" == --developer-id ]]; then
   [[ "$metadata" == *'Authority=Developer ID Application:'* ]] || { echo 'Expected Developer ID Application signature.' >&2; exit 1; }
 fi
 [[ "$metadata" == *'Identifier=io.damao.inputmethod.inkflow'* ]] || { echo 'Unexpected bundle identifier.' >&2; exit 1; }
-target="$HOME/Library/Input Methods/InkFlow.app"
+library=/Library
+target="$library/Input Methods/InkFlow.app"
+stage="$library/Application Support/io.damao.inkflow.installer"
+legacy="$HOME/Library/Input Methods/InkFlow.app"
 updating=false
-if [[ -e "$target" ]]; then updating=true; fi
-mkdir -p "$(dirname "$target")"
+if [[ -e "$target" || -e "$legacy" ]]; then
+  updating=true
+fi
+new_location=false
+if [[ ! -e "$target" ]]; then
+  new_location=true
+fi
 [[ ! -L "$target" ]] || { echo 'Refusing to replace a symlinked installation.' >&2; exit 1; }
-stage=$(mktemp -d "$(dirname "$target")/.inkflow-install.XXXXXX")
-verified=false
-candidate_identity=''
+work=$(mktemp -d "${TMPDIR:-/tmp}/inkflow-install.XXXXXX")
 cleanup() {
-  if [[ "$verified" != true && -n "$candidate_identity" && -e "$target" && -s "$stage/state.json" &&
-        "$(stat -f '%d:%i' "$target")" == "$candidate_identity" ]]; then
-    echo "Installation verification failed; staged state retained at $stage" >&2
-    return
-  fi
-  rm -rf "$stage"
+  rm -rf "$work"
+  sudo rm -rf "$stage"
 }
 trap cleanup EXIT
-ditto "$app" "$stage/InkFlow.app"
+sudo rm -rf "$stage"
+sudo mkdir -p -m 755 "$stage" "$library/Input Methods"
+sudo ditto "$app" "$stage/InkFlow.app"
+sudo chown -R root:wheel "$stage"
+sudo chmod -R go-w "$stage"
 codesign --verify --deep --strict "$stage/InkFlow.app"
-candidate_identity=$(stat -f '%d:%i' "$stage/InkFlow.app")
 build=$(plutil -extract CFBundleVersion raw "$stage/InkFlow.app/Contents/Info.plist")
-bash macOS/scripts/register.sh "$target" --prepare-update "$stage/state.json" "$build"
-bash macOS/scripts/register.sh "$target" --commit-update "$stage/state.json"
+bash macOS/scripts/register.sh "$target" --prepare-update "$work/state.json" "$build"
+sudo cp build/register-input-source "$stage/register-input-source"
+sudo "$stage/register-input-source" "$target" --commit-update "$stage/InkFlow.app" "$build"
+rm -rf "$legacy"
+pkgutil --forget io.damao.inputmethod.inkflow.pkg --volume "$HOME" >/dev/null 2>&1 || true
 codesign --verify --deep --strict "$target"
-bash macOS/scripts/register.sh "$target" --finish-update "$stage/state.json" | tee "$stage/finish.log"
-verified=true
+bash macOS/scripts/register.sh "$target" --finish-update "$work/state.json" | tee "$work/finish.log"
 echo "Installed and verified fresh process: $target ($mode)"
 if [[ "$updating" == true ]]; then
-  if grep -Fxq 'input_source_state_restored=1' "$stage/finish.log"; then
+  if grep -Fxq 'input_source_state_restored=1' "$work/finish.log"; then
     echo '更新完成：新进程路径和构建号已核验，原输入源状态已恢复。实际输入及语音仍需手动试用。'
   else
     echo '请在系统设置 → 键盘 → 文本输入 → 编辑中确认已添加墨流拼音（英文系统显示 InkFlow Pinyin），然后从输入菜单选择。'
   fi
 else
   echo '首次安装：在系统设置 → 键盘 → 文本输入 → 编辑中添加墨流拼音（英文系统显示 InkFlow Pinyin），然后从输入菜单选择。'
+fi
+if [[ "$new_location" == true ]]; then
+  echo '墨流拼音首次装入 /Library/Input Methods：请注销并重新登录一次，安全输入下才会生效。'
 fi

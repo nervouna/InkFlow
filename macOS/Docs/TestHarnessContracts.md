@@ -123,11 +123,11 @@ See [Python query fixtures](QualityQueryFixtures.md) for scorecard and replay ex
   Phrase. Compiled Phrase learning needs the compiled entry code. Explicit arbitrary-code writes
   use `custom_code`. The shell comparison selects the C locale because macOS awk can collate
   distinct CJK strings as equal under UTF-8 locales.
-- The package tests avoid a real installation with a temporary home, minimal ad-hoc signed fixture,
-  and stand-in lifecycle tool and signing processes. They exercise both stages, missing parent
-  directories, a failed preflight and failures before and after swapping. Signing and restoration
-  checks isolate individual failures. The local install fixture separately covers recovery after
-  an unconfirmed update and runs read-only desktop preflight diagnostics through stand-ins.
+- The package tests avoid a real installation with a temporary volume root (`$3`) and home, a minimal ad-hoc
+  signed fixture, and stand-ins for the lifecycle tool, signing, `sudo`, `launchctl`, `stat`, `chown` and `pkgutil`.
+  They exercise both stages as the console user and as root, a per-user copy, no console user and failures
+  before and after swapping. The local install fixture separately covers an unconfirmed
+  update, the `sudo` scope and read-only desktop preflight diagnostics through stand-ins.
 - Release workflow fixtures use a real receipt, fake platform commands and synthetic extracted
   package layouts. This lets the resume tests cover both Keychain and owner-only key-file signing
   without submitting a notarization. Configuration lookup lets the fixture's explicit environment

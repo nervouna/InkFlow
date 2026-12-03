@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-state_dir="$HOME/Library/Caches/io.damao.inkflow.installer"
-mkdir -p "$state_dir"
-rm -f "$state_dir/state.json"
-"$here/register-input-source" "$HOME/Library/Input Methods/InkFlow.app" --prepare-update \
-  "$state_dir/state.json" "$(<"$here/build-number")"
+source "$(dirname "$0")/common"
+/bin/rm -rf "$stage"
+if [[ -n $user ]]; then
+  as_user /bin/sh -c 'mkdir -p "$(dirname "$1")" && rm -f "$1"' sh "$state"
+  as_user "$tool" "$target" --prepare-update "$state" "$build"
+fi

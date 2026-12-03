@@ -14,10 +14,18 @@ build_swift_product() {
   cat > "$2" <<'TOOL'
 #!/bin/bash
 # fixture register-input-source
-echo "tool:$*" >> "$EVENTS"
+echo "tool:${RUN_AS:-root}:$*" >> "$EVENTS"
 [[ "${TOOL_FAILURE:-}" != "$2" ]] || exit 1
-if [[ "$2" == --prepare-update ]]; then printf 'fixture state\n' > "$3"; fi
-if [[ "$2" == --finish-update ]]; then [[ -s "$3" ]]; fi
+if [[ "$2" == --prepare-update ]]; then mkdir -p "$(dirname "$3")"; printf 'fixture state\n' > "$3"; fi
+if [[ "$2" == --commit-update ]]; then
+  echo "legacy_present_at_swap=$([[ -e "$HOME/Library/Input Methods/InkFlow.app" ]] && echo 1 || echo 0)" >> "$EVENTS"
+  [[ ! -e "$1" ]] || /bin/mv "$1" "$3.old"
+  /bin/mv "$3" "$1"
+fi
+if [[ "$2" == --finish-update ]]; then
+  [[ -s "$3" ]]
+  echo "legacy_present_at_finish=$([[ -e "$HOME/Library/Input Methods/InkFlow.app" ]] && echo 1 || echo 0)" >> "$EVENTS"
+fi
 TOOL
   chmod +x "$2"
 }
@@ -29,6 +37,9 @@ cp macOS/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string 42 "$app/Contents/Info.plist"
 printf '#!/bin/sh\n' > "$app/Contents/MacOS/InkFlow"
 chmod +x "$app/Contents/MacOS/InkFlow"
+mkdir -p "$app/Contents/Resources"
+printf data > "$app/Contents/Resources/shared.dat"
+chmod 666 "$app/Contents/Resources/shared.dat"
 unsealed="$fixture/unsealed/InkFlow.app"
 mkdir -p "$fixture/unsealed"
 cp -R "$app" "$unsealed"
@@ -50,16 +61,22 @@ build_pkg "$app" "$out" > "$fixture/output" 2>&1
 
 pkgutil --expand "$out" "$fixture/expanded"
 distribution="$fixture/expanded/Distribution"
-grep -Fq 'enable_currentUserHome="true"' "$distribution"
+grep -Fq 'enable_currentUserHome="false"' "$distribution"
 grep -Fq 'enable_anywhere="false"' "$distribution"
-grep -Fq 'enable_localSystem="false"' "$distribution"
+grep -Fq 'enable_localSystem="true"' "$distribution"
+grep -Fq 'onConclusion="RequireLogout"' "$distribution"
 minimum=$(plutil -extract LSMinimumSystemVersion raw macOS/Info.plist)
 grep -Fq "<os-version min=\"$minimum\"/>" "$distribution"
 
 [[ $(plutil -extract 0.BundleIsRelocatable raw macOS/Package/component.plist) == false ]] || fail
 component=("$fixture/expanded"/*.pkg)
 [[ ${#component[@]} -eq 1 ]] || fail
-grep -Fq 'install-location="Library/Caches/io.damao.inkflow.installer"' "${component[0]}/PackageInfo"
+grep -Fq 'install-location="/Library/Application Support/io.damao.inkflow.installer"' "${component[0]}/PackageInfo"
+grep -Fq 'auth="root"' "${component[0]}/PackageInfo"
+[[ -z "$(lsbom "${component[0]}/Bom" | awk -F'\t' '$3 != "0/0"')" ]] || fail
+[[ -z "$(bsdtar -tvf "${component[0]}/Payload" | awk '$3 != "0" || $4 != "0"')" ]] || fail
+[[ -z "$(bsdtar -tvf "${component[0]}/Payload" | awk 'substr($1, 6, 1) == "w" || substr($1, 9, 1) == "w"')" ]] || fail
+[[ -z "$(lsbom "${component[0]}/Bom" | awk -F'\t' '{ n = length($2) } substr($2, n - 1, 2) ~ /[2367]/')" ]] || fail
 grep -Fq 'relocatable="false"' "${component[0]}/PackageInfo"
 grep -Fq '<relocate/>' "${component[0]}/PackageInfo"
 
@@ -91,10 +108,10 @@ grep -Fxq '<li>第一条 <code>.json.gz</code> &amp; &lt;b&gt;</li>' "$welcome"
 grep -Fxq '<li>第二条见说明</li>' "$welcome"
 [[ $(grep -c '<li>' "$welcome") == 2 ]] || fail
 printf '### 其他\n\n- 不算\n' > "$fixture/other.md"
-if build_pkg "$app" "$fixture/other.pkg" --notes "$fixture/other.md" > "$fixture/output" 2>&1; then fail; fi
+! build_pkg "$app" "$fixture/other.pkg" --notes "$fixture/other.md" > "$fixture/output" 2>&1 || fail
 grep -Fq 'Release notes have no 更新内容 items.' "$fixture/output"
 [[ ! -e "$fixture/other.pkg" && -z "$(ls -A "$repo/build")" ]] || fail
-if build_pkg "$app" "$fixture/other.pkg" --bogus > "$fixture/output" 2>&1; then fail; fi
+! build_pkg "$app" "$fixture/other.pkg" --bogus > "$fixture/output" 2>&1 || fail
 grep -Fq 'Usage: build-pkg.sh' "$fixture/output"
 placeholder="$fixture/placeholder.md"
 bash .agents/skills/inkflow-release/scripts/placeholder-notes.sh HEAD > "$placeholder"
@@ -106,67 +123,130 @@ pkgutil --expand "$fixture/placeholder.pkg" "$fixture/placeholder-expanded"
 
 scripts="${component[0]}/Scripts"
 for file in preinstall postinstall register-input-source; do [[ -x "$scripts/$file" ]] || fail; done
-[[ $(ls -A "$scripts" | sort | tr '\n' ' ') == 'build-number postinstall preinstall register-input-source ' ]] || fail
+listing=$(ls -A "$scripts" | sort | tr '\n' ' ')
+[[ $listing == 'build-number common postinstall preinstall register-input-source ' ]] || fail
 grep -Fq 'fixture register-input-source' "$scripts/register-input-source"
 [[ $(<"$scripts/build-number") == 42 ]] || fail
 ! grep -Eq 'killall|pkill|kill ' "$scripts/preinstall" "$scripts/postinstall" || fail
+! grep -Eq 'chown|chmod' "$scripts/preinstall" "$scripts/postinstall" "$scripts/common" || fail
 
 export HOME="$fixture/home" EVENTS="$fixture/events"
-target="$HOME/Library/Input Methods/InkFlow.app"
-state_dir="$HOME/Library/Caches/io.damao.inkflow.installer"
-state="$state_dir/state.json"
-staged="$state_dir/InkFlow.app"
-mkdir -p "$HOME/Library/Application Support/InkFlow"
-printf 'personal data\n' > "$HOME/Library/Application Support/InkFlow/dictionary.db"
+volume="$fixture/volume"
+me=$(id -un)
+mkdir -p "$volume/dev" "$volume/usr/bin" "$volume/usr/sbin" "$volume/bin" "$volume/Library/Application Support"
+: > "$volume/dev/console"
+cat > "$volume/usr/bin/stat" <<'STUB'
+#!/bin/bash
+if [[ -n "${NOBODY:-}" ]]; then echo root; else exec /usr/bin/stat "$@"; fi
+STUB
+cat > "$volume/usr/bin/sudo" <<'STUB'
+#!/bin/bash
+[[ "$1" == -u && "$3" == -H && "${SESSION:-}" == aqua ]] || exit 64
+export RUN_AS=$2
+shift 3
+exec "$@"
+STUB
+cat > "$volume/bin/launchctl" <<'STUB'
+#!/bin/bash
+[[ "$1" == asuser ]] || exit 64
+export SESSION=aqua
+shift 2
+exec "$@"
+STUB
+cat > "$volume/usr/sbin/chown" <<'STUB'
+#!/bin/bash
+echo "chown-called:$*" >> "$EVENTS"
+STUB
+cat > "$volume/usr/sbin/pkgutil" <<'STUB'
+#!/bin/bash
+echo "pkgutil:${RUN_AS:-root}:$*" >> "$EVENTS"
+STUB
+chmod +x "$volume"/usr/bin/* "$volume"/usr/sbin/* "$volume/bin/launchctl"
+target="$volume/Library/Input Methods/InkFlow.app"
+stage="$volume/Library/Application Support/io.damao.inkflow.installer"
+legacy="$HOME/Library/Input Methods/InkFlow.app"
+state="$HOME/Library/Caches/io.damao.inkflow.installer/state.json"
+data="$HOME/Library/Application Support/InkFlow/dictionary.db"
+mkdir -p "$(dirname "$data")"
+printf 'personal data\n' > "$data"
+run() {
+  "$scripts/$1" "$fixture/InkFlow.pkg" "$stage" "$volume" "$volume"
+}
+payload() {
+  mkdir -p "$stage/InkFlow.app/Contents"
+  printf new > "$stage/InkFlow.app/Contents/marker"
+}
+reset() {
+  rm -rf "$stage" "$target" "$HOME/Library/Input Methods" "$HOME/Library/Caches"
+  mkdir -p "$legacy/Contents" "$target/Contents" "$stage"
+  printf old > "$target/Contents/marker"
+  : > "$EVENTS"
+}
+swapped() {
+  [[ "$(<"$target/Contents/marker")" == new ]] || fail
+}
+untouched() {
+  [[ "$(<"$target/Contents/marker")" == old && -d "$legacy" && ! -e "$stage" && ! -e "$state" ]] || fail
+}
 
-: > "$EVENTS"
-"$scripts/preinstall" > "$fixture/output" 2>&1
-grep -Fxq "tool:$target --prepare-update $state 42" "$EVENTS"
-[[ -s "$state" ]] || fail
+reset
+printf stale > "$stage/leftover"
+run preinstall > "$fixture/output" 2>&1
+[[ ! -e "$stage" && -s "$state" ]] || fail
+payload
+run postinstall > "$fixture/output" 2>&1
+cat > "$fixture/expected" <<EXPECTED
+tool:$me:$target --prepare-update $state 42
+tool:root:$target --commit-update $stage/InkFlow.app 42
+legacy_present_at_swap=1
+pkgutil:$me:--forget io.damao.inputmethod.inkflow.pkg --volume $HOME
+tool:$me:$target --finish-update $state
+legacy_present_at_finish=0
+EXPECTED
+diff "$EVENTS" "$fixture/expected" >&2 || fail
+swapped
+[[ ! -e "$legacy" && ! -e "$stage" && ! -e "$state" && -d "$HOME/Library/Input Methods" ]] || fail
+[[ "$(stat -f %Lp "$target")" == 755 ]] || fail
 
-mkdir -p "$staged/Contents"
-[[ ! -e "$HOME/Library/Input Methods" ]] || fail
-: > "$EVENTS"
-"$scripts/postinstall" > "$fixture/output" 2>&1
-[[ "$(<"$EVENTS")" == "tool:$target --commit-update $state"$'\n'"tool:$target --finish-update $state" ]] || fail
-[[ -d "$HOME/Library/Input Methods" ]] || fail
-[[ ! -e "$state" ]] || fail
-[[ ! -e "$staged" ]] || fail
+reset
+payload
+! TOOL_FAILURE=--prepare-update run preinstall > "$fixture/output" 2>&1 || fail
+[[ ! -e "$stage" && -d "$legacy" && "$(<"$target/Contents/marker")" == old ]] || fail
+! grep -q 'commit-update\|pkgutil' "$EVENTS" || fail
 
-printf 'stale\n' > "$state"
-if TOOL_FAILURE=--prepare-update "$scripts/preinstall" > "$fixture/output" 2>&1; then
-  echo 'FAIL: preinstall must fail when InkFlow cannot be stopped' >&2
-  exit 1
-fi
-[[ ! -e "$state" ]] || fail
-
-"$scripts/preinstall" > "$fixture/output" 2>&1
-mkdir -p "$staged/Contents"
-: > "$EVENTS"
-if TOOL_FAILURE=--commit-update "$scripts/postinstall" > "$fixture/output" 2>&1; then
-  echo 'FAIL: postinstall must fail when the staged app cannot be swapped in' >&2
-  exit 1
-fi
-grep -Fxq "tool:$target --commit-update $state" "$EVENTS"
-[[ "$(grep -Fc -e '--finish-update' "$EVENTS")" -eq 0 ]] || fail
+reset
+run preinstall > /dev/null 2>&1
+payload
+! TOOL_FAILURE=--commit-update run postinstall > "$fixture/output" 2>&1 || fail
+untouched
 [[ "$(wc -l < "$fixture/output")" -eq 1 ]] || fail
 grep -Fq '再次运行' "$fixture/output"
-[[ ! -e "$state" ]] || fail
-[[ ! -e "$staged" ]] || fail
+! grep -q 'finish-update\|pkgutil' "$EVENTS" || fail
 
-"$scripts/preinstall" > "$fixture/output" 2>&1
-mkdir -p "$staged/Contents"
-if TOOL_FAILURE=--finish-update "$scripts/postinstall" > "$fixture/output" 2>&1; then
-  echo 'FAIL: postinstall must fail when InkFlow cannot be restored' >&2
-  exit 1
-fi
+reset
+run preinstall > /dev/null 2>&1
+payload
+! TOOL_FAILURE=--finish-update run postinstall > "$fixture/output" 2>&1 || fail
+swapped
+[[ ! -e "$legacy" && ! -e "$stage" && ! -e "$state" ]] || fail
 [[ "$(wc -l < "$fixture/output")" -eq 1 ]] || fail
 grep -Fq '再次运行' "$fixture/output"
-[[ ! -e "$state" ]] || fail
-[[ ! -e "$staged" ]] || fail
 
-[[ "$(<"$HOME/Library/Application Support/InkFlow/dictionary.db")" == 'personal data' ]] || fail
-[[ -z "$(ls -A "$HOME/Library/Application Support/InkFlow" | grep -v '^dictionary.db$')" ]] || fail
+reset
+NOBODY=1 run preinstall > "$fixture/output" 2>&1
+[[ ! -e "$stage" ]] || fail
+payload
+NOBODY=1 run postinstall > "$fixture/output" 2>&1
+cat > "$fixture/expected" <<EXPECTED
+tool:root:$target --commit-update $stage/InkFlow.app 42
+legacy_present_at_swap=1
+EXPECTED
+[[ "$(<"$EVENTS")" == "$(<"$fixture/expected")" ]] || fail
+swapped
+[[ -d "$legacy" && ! -e "$stage" ]] || fail
+
+[[ "$(<"$data")" == 'personal data' ]] || fail
+[[ -z "$(ls -A "$(dirname "$data")" | grep -v '^dictionary.db$')" ]] || fail
 shims="$fixture/shims"
 mkdir -p "$shims"
 cat > "$shims/security" <<'STUB'
@@ -221,4 +301,4 @@ grep -Fxq '# signed' "$fixture/signed-expanded/InkFlow-component.pkg/Scripts/reg
 PATH="$shims:$PATH" build_pkg "$app" "$fixture/plain.pkg" > "$fixture/output" 2>&1
 grep -Fq ', unsigned;' "$fixture/output"
 [[ ! -s "$EVENTS" ]] || fail
-echo 'PASS installer package: home-only domain, non-relocatable app, app-only payload, executable scripts with the lifecycle tool, preinstall aborts, postinstall swaps the staged app in and recovers without touching personal data, optional signing of the tool and the package'
+echo 'PASS installer package: system domain and logout, root-owned payload, user and root steps, migration'

@@ -1,0 +1,17 @@
+here=$(cd "$(dirname "$0")" && pwd)
+root=${3:-/}
+root=${root%/}
+stage="$root/Library/Application Support/io.damao.inkflow.installer"
+target="$root/Library/Input Methods/InkFlow.app"
+tool="$here/register-input-source"
+build=$(<"$here/build-number")
+user=$("$root/usr/bin/stat" -f %Su "$root/dev/console")
+if [[ $user == root || $user == _* ]]; then
+  user=''
+fi
+if [[ -n $user ]]; then
+  uid=$(/usr/bin/id -u "$user")
+  as_user() { "$root/bin/launchctl" asuser "$uid" "$root/usr/bin/sudo" -u "$user" -H "$@"; }
+  home=$(as_user /bin/sh -c 'printf %s "$HOME"')
+  state="$home/Library/Caches/io.damao.inkflow.installer/state.json"
+fi
