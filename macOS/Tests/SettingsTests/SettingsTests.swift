@@ -106,7 +106,7 @@ struct SettingsTests {
         try customPhrases(defaults: defaults, settings: settings)
         try voicePolishRules()
         try voicePolishApplicationDescriptor()
-        UpdateTests.run()
+        await UpdateTests.run()
         try await feedbackReports()
         await DiagnosticFeedbackModelTests.run()
         defaults.set("yes", forKey: "thunderMode")

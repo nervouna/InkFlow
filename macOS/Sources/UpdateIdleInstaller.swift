@@ -7,14 +7,11 @@ package final class IFUpdateIdleInstaller {
     package struct Environment {
         package var secondsSinceLastInput: @MainActor () -> TimeInterval
         package var inputIdle: @MainActor () -> Bool
-        package var uptime: @MainActor () -> TimeInterval
 
         package init(secondsSinceLastInput: @escaping @MainActor () -> TimeInterval,
-                     inputIdle: @escaping @MainActor () -> Bool,
-                     uptime: @escaping @MainActor () -> TimeInterval) {
+                     inputIdle: @escaping @MainActor () -> Bool) {
             self.secondsSinceLastInput = secondsSinceLastInput
             self.inputIdle = inputIdle
-            self.uptime = uptime
         }
 
         package static var live: Environment { Environment(
@@ -24,8 +21,7 @@ package final class IFUpdateIdleInstaller {
             inputIdle: {
                 IFEngine.allSessionsIdle && !IFEngine.personalDataSuspended && IFInputControllerVoice.personalDataIdle
                     && !NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
-            },
-            uptime: { ProcessInfo.processInfo.systemUptime }) }
+            }) }
     }
 
     package static let quietPeriod: TimeInterval = 600
@@ -34,7 +30,6 @@ package final class IFUpdateIdleInstaller {
     private let environment: Environment
     private let checksPeriodically: Bool
     private var install: (@MainActor () -> Void)?
-    private var attemptedAt: TimeInterval?
     private var timer: Timer?
 
     package init(environment: Environment = .live, checksPeriodically: Bool = true) {
@@ -46,7 +41,6 @@ package final class IFUpdateIdleInstaller {
 
     package func schedule(_ install: @escaping @MainActor () -> Void) {
         self.install = install
-        attemptedAt = nil
         guard checksPeriodically, timer == nil else { return }
         let timer = Timer(timeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.check() }
@@ -58,18 +52,15 @@ package final class IFUpdateIdleInstaller {
 
     package func cancel() {
         install = nil
-        attemptedAt = nil
         timer?.invalidate()
         timer = nil
     }
 
     @discardableResult
     package func check() -> Bool {
-        guard let install else { return false }
-        let now = environment.uptime()
-        if let attemptedAt, now - attemptedAt < Self.quietPeriod { return false }
-        guard environment.secondsSinceLastInput() >= Self.quietPeriod, environment.inputIdle() else { return false }
-        attemptedAt = now
+        guard let install, environment.secondsSinceLastInput() >= Self.quietPeriod,
+              environment.inputIdle() else { return false }
+        cancel()
         install()
         return true
     }

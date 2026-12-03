@@ -26,6 +26,37 @@ string is the reason for the failure. The Mach service, the launchd label and th
 requirement with InkFlow's identifier. The client must not check the helper's signature: after the swap the helper's
 code has moved on disk and its reply would fail the check. Only root can register a name in the system domain.
 
+## App side
+
+Sparkle keeps the feed, the schedule, the version comparison, skipped versions and its windows, and never installs.
+`IFHelperUpdates` (`InkFlowCore`) decides what to download, when to send and what a failure does. `macOS/App/main.swift`
+only connects it to Sparkle and to XPC. Everything below is injected, so `test.sh settings` runs it without Sparkle, the
+network or launchd.
+
+- **Automatic.** `updater(_:shouldProceedWithUpdate:updateCheck:)` throws for every background check while
+  `自动下载并安装更新` is on, so Sparkle shows nothing and downloads nothing. Its `didAbortWithError` for that throw
+  is not logged as a failure. `IFUpdateDownloader` fetches the archive off the main thread. A finished download goes
+  to `IFUpdateIdleInstaller`; at the idle moment, with the toggle still on, the open file and the feed item's
+  `sparkle:edSignature` go to the helper. A download being fetched or waiting is not fetched again by the next
+  check, and a different version replaces it. A failed download, a refusal and a missing helper are logged and
+  dropped without a window; the next daily check starts again.
+- **By hand.** A subclass of `SPUStandardUserDriver` turns an Install click in Sparkle's window into `.dismiss`,
+  then shows Sparkle's progress window for our download and sends the file at once. A waiting automatic download of
+  the same version is used instead of a new one. A failure appears in Sparkle's error window, opened from
+  `RunLoop.main.perform` because the alert is modal: the helper does not answer
+  (`更新助手没有响应，请重新运行墨流的安装包。`), it refuses (`更新没有安装，墨流保持原样。`), or the download fails
+  (the system's text). Cancel in the progress window stops the download.
+- **The file.** The downloader opens it inside the session delegate and unlinks it at once, so nothing stays on disk
+  after a quit. The read position is set to the start before each request.
+- **XPC.** `NSXPCConnection(machServiceName:options: .privileged)` without a requirement on the helper. Replies and
+  error handlers arrive on a private queue and are handed to the main queue. The helper quits InkFlow first, so
+  InkFlow usually ends before any reply. A lost connection counts as a failure only if InkFlow is still running to
+  report it.
+- **Diagnostics.** `update` events for the check (`sparkleCheck`), the download (`updateDownload`) and the
+  installation (`updateInstall`), one correlation per update, no URL or signature. `updateInstall` `begin` is the
+  last event of a normal update; the next start has the higher build. A failure is recorded only if the helper
+  answers while InkFlow is still running. Anything later is in the helper's own log.
+
 ## Order of an installation
 
 A failure at any step ends the request with nothing changed except the staging folder, which is always removed.
