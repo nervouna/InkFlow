@@ -46,4 +46,3 @@ Develop InkFlow toward the fastest and most intelligent IME. Use these goals to 
 - The Main Required Checks ruleset requires six CI checks on `main`. Repository admins can bypass it.
   Merge with a merge commit after review, once the checks pass.
 - GitHub Issues hold the roadmap. Use `Fixes #N` if the PR completes the issue and `Refs #N` otherwise.
-  Let GitHub move the Project item automatically.
