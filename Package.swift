@@ -48,6 +48,7 @@ let executableTestProducts: [(String, String)] = [
     ("dictionary-worker-fixture", "DictionaryWorkerFixture"),
     ("engine-tests", "EngineTests"),
     ("input-source-lifecycle-tests", "InputSourceLifecycleTests"),
+    ("updater-tests", "UpdaterTests"),
     ("metadata-tests", "MetadataTests"),
     ("quality-capture-tests", "QualityCaptureTests"),
     ("quality-store-tests", "QualityStoreTests"),
@@ -72,6 +73,7 @@ let package = Package(
     products: [
         .executable(name: "InkFlow", targets: ["InkFlowApp"]),
         .executable(name: "InkFlowDictionaryWorker", targets: ["InkFlowDictionaryWorker"]),
+        .executable(name: "InkFlowUpdater", targets: ["InkFlowUpdater"]),
         .executable(name: "register-input-source", targets: ["RegisterInputSourceTool"]),
         .executable(name: "quality-build-metadata", targets: ["QualityBuildMetadataTool"]),
     ] + executableTestProducts.map { .executable(name: $0.0, targets: [$0.1]) },
@@ -132,6 +134,18 @@ let package = Package(
             swiftSettings: strictSwiftSettings,
             linkerSettings: bundledRimeRuntime
         ),
+        .target(
+            name: "InkFlowUpdate",
+            dependencies: ["InkFlowInputSources"],
+            path: "macOS/Updater/InkFlowUpdate",
+            swiftSettings: strictSwiftSettings
+        ),
+        .executableTarget(
+            name: "InkFlowUpdater",
+            dependencies: ["InkFlowUpdate", "InkFlowInputSources"],
+            path: "macOS/Updater/InkFlowUpdater",
+            swiftSettings: strictSwiftSettings
+        ),
         .executableTarget(
             name: "RegisterInputSourceTool",
             dependencies: ["InkFlowInputSources"],
@@ -182,6 +196,7 @@ let package = Package(
         executableTestTarget("DictionaryWorkerFixture"),
         executableTestTarget("EngineTests", dependencies: standardTestDependencies + ["InkFlowEngineTestSupport"]),
         executableTestTarget("InputSourceLifecycleTests", dependencies: ["InkFlowInputSources"], linkerSettings: []),
+        executableTestTarget("UpdaterTests", dependencies: ["InkFlowUpdate"], linkerSettings: []),
         executableTestTarget("MetadataTests"),
         executableTestTarget("QualityCaptureTests"),
         executableTestTarget("QualityIdentityTests"),

@@ -20,6 +20,11 @@ fi
 codesign --force "${signing[@]}" "$app/Contents/Frameworks/librime.1.dylib"
 [[ -x "$app/Contents/MacOS/InkFlowDictionaryWorker" ]] || { echo "Missing dictionary helper; rebuild InkFlow first." >&2; exit 1; }
 codesign --force "${signing[@]}" "$app/Contents/MacOS/InkFlowDictionaryWorker"
+[[ -x "$app/Contents/MacOS/InkFlowUpdater" ]] || {
+  echo 'Missing update helper; rebuild InkFlow first.' >&2
+  exit 1
+}
+codesign --force "${signing[@]}" "$app/Contents/MacOS/InkFlowUpdater"
 sign_sparkle "$app" "${signing[@]}"
 codesign --force "${signing[@]}" --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"

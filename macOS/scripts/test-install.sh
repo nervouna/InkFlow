@@ -15,6 +15,7 @@ sed -i '' "s|^library=/Library\$|library=$fixture/Library|" "$repo/macOS/scripts
 cp macOS/Info.plist macOS/DeveloperID.entitlements macOS/Debug.entitlements "$repo/macOS/"
 printf executable > "$repo/build/InkFlow.app/Contents/MacOS/InkFlow"
 printf worker > "$repo/build/InkFlow.app/Contents/MacOS/InkFlowDictionaryWorker"
+printf updater > "$repo/build/InkFlow.app/Contents/MacOS/InkFlowUpdater"
 printf rime > "$repo/build/InkFlow.app/Contents/Frameworks/librime.1.dylib"
 cp macOS/Info.plist "$repo/build/InkFlow.app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string 7 "$repo/build/InkFlow.app/Contents/Info.plist"
@@ -173,9 +174,21 @@ grep -Fq 'Expected Developer ID Application signature.' "$fixture/output"
 [[ ! -e "$target" ]] || fail
 ! grep -q '^register:\|^sudo:' "$EVENTS" || fail
 
+helper="$repo/build/InkFlow.app/Contents/MacOS/InkFlowUpdater"
+/bin/mv "$helper" "$helper.away"
+: > "$EVENTS"
+! install --developer-id > "$fixture/output" 2>&1 || fail
+grep -Fq 'Missing update helper' "$fixture/output"
+[[ ! -e "$target" ]] || fail
+! grep -q '^register:\|^sudo:' "$EVENTS" || fail
+/bin/mv "$helper.away" "$helper"
+
 : > "$EVENTS"
 install --developer-id > "$fixture/output" 2>&1
 installed_new
+physical_helper="$(cd "$repo" && pwd)/build/InkFlow.app/Contents/MacOS/InkFlowUpdater"
+grep -Fxq "codesign:--force --options runtime --timestamp --sign $TEST_IDENTITY $physical_helper" "$EVENTS" || fail
+! grep -q 'LaunchDaemons\|launchctl' "$EVENTS" || fail
 [[ ! -e "$stage" ]] || fail
 cmp "$repo/build/InkFlow.app/Contents/MacOS/InkFlow" "$target/Contents/MacOS/InkFlow"
 grep -Fq '请注销并重新登录一次' "$fixture/output"

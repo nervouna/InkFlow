@@ -21,8 +21,8 @@ struct IFInputRoster: Sendable {
 
 }
 
-enum IFInputIdentity {
-    static let bundleID = "io.damao.inputmethod.inkflow"
+package enum IFInputIdentity {
+    package static let bundleID = "io.damao.inputmethod.inkflow"
     static let modeID = bundleID + ".Hans"
     static let connection = bundleID + "_Connection"
 }

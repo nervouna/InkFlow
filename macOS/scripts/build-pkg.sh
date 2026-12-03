@@ -76,7 +76,8 @@ open(output, 'w', encoding='utf-8').write(
 PY
 ditto "$app" "$work/root/InkFlow.app"
 chmod -R go-w "$work/root/InkFlow.app"
-cp macOS/Package/common macOS/Package/preinstall macOS/Package/postinstall "$work/scripts/"
+cp macOS/Package/common macOS/Package/preinstall macOS/Package/postinstall \
+  macOS/Package/io.damao.inputmethod.inkflow.updater.plist "$work/scripts/"
 printf '%s\n' "$build" > "$work/scripts/build-number"
 build_swift_product register-input-source "$work/scripts/register-input-source" release
 if [[ -n "$app_identity" ]]; then

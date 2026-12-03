@@ -28,7 +28,8 @@ ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release �
 1. 在「系统设置 → 键盘 → 文本输入 → 编辑」中移除「墨流拼音」。
 2. 删除 `/Library/Input Methods/InkFlow.app`（需要管理员密码；0.7.8 及更早版本是 `~/Library/Input Methods/InkFlow.app`）；若墨流仍在运行，在「活动监视器」中退出它，或注销后重新登录。
 3. 可选：删除 `~/Library/Application Support/InkFlow`。这会清除用户词典、自定义短语、设置和质量记录；如需保留，先在设置的「备份与恢复」中导出。
-4. 清除安装记录：`sudo pkgutil --forget io.damao.inputmethod.inkflow.pkg`。可先用 `pkgutil --pkgs` 确认记录存在。
+4. 卸载更新助手：`sudo launchctl bootout system/io.damao.inputmethod.inkflow.updater`，然后 `sudo rm /Library/LaunchDaemons/io.damao.inputmethod.inkflow.updater.plist`。
+5. 清除安装记录：`sudo pkgutil --forget io.damao.inputmethod.inkflow.pkg`。可先用 `pkgutil --pkgs` 确认记录存在。
 
 ## 日常输入
 
