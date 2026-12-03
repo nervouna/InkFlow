@@ -175,12 +175,18 @@ private func check(_ value: Bool, _ message: String) throws {
         var pids: [Int32] = [42]
         var failure = ""
         var launches = 0
+        var events: [String] = []
         func installedPIDs(at target: URL) -> [Int32] { pids }
         func stop(_ pids: [Int32], at target: URL) throws {
             if failure == "declined" || failure == "timeout" { throw IFInputError.unavailable(failure) }
             self.pids = failure == "restarted" ? [43] : []
         }
+        func stopStale(at target: URL) throws {
+            events.append("stopStale")
+            if failure == "staleDeclined" { throw IFInputError.unavailable(failure) }
+        }
         func launchAndVerify(at target: URL, excluding: [Int32]) throws -> Int32 {
+            events.append("launch")
             launches += 1
             if failure == "launch" { throw IFInputError.unavailable("launch") }
             pids = [99]; return 99
@@ -319,6 +325,68 @@ private func check(_ value: Bool, _ message: String) throws {
         try check(IFTrialSystemProcesses.ownsRunningProcess(executablePath: nil, cachedPath: nil, target: target) == nil, "unknown process identity fails closed")
         print("PASS trial lifecycle: stale AppKit exit observation; declined/timeout/restarted block prepare; fresh process/state; postfailure; first install; unconfirmed upgrade; scoped ownership (fake backends, no desktop mutation)")
     }
+    @MainActor static func relaunchRaceTests() async throws {
+        let target = URL(fileURLWithPath: "/tmp/input methods/InkFlow.app")
+        let sources = TrialSources(), fake = TrialProcesses()
+        let lifecycle = IFTrialInstallation(sources: sources, processes: fake)
+        let state = try await lifecycle.prepare(target: target, build: "12")
+        fake.events = []
+        _ = try await lifecycle.finish(target: target, state: state, installedBuild: "12")
+        try check(fake.events == ["stopStale", "launch"], "finish stops stale processes before launching")
+        fake.failure = "staleDeclined"
+        fake.events = []
+        do {
+            _ = try await lifecycle.finish(target: target, state: state, installedBuild: "12")
+            throw TestFailure(message: "a relaunched process that declines to quit must fail finish")
+        } catch is IFInputError {}
+        try check(fake.events == ["stopStale"], "finish does not launch while a stale process remains")
+
+        let stage = "/tmp/input methods/.inkflow-install.abc123/InkFlow.app/Contents/MacOS/InkFlow"
+        let current = target.path + "/Contents/MacOS/InkFlow"
+        let old = try ControlledProcess(), new = try ControlledProcess(), unknown = try ControlledProcess()
+        defer {
+            for process in [old, new, unknown] { process.finish() }
+        }
+        for process in [old, new, unknown] { process.executableURL = target }
+        let paths = [old.processIdentifier: stage, new.processIdentifier: current]
+        let system = IFTrialSystemProcesses(application: { _ in nil },
+            installedApplications: { [old, new, unknown] }, processPath: { paths[$0] },
+            terminationTimeout: .milliseconds(20))
+        try await system.stopStale(at: target)
+        try check(old.terminationRequests == 1 && unknown.terminationRequests == 1 && new.terminationRequests == 0,
+                  "stale and unidentifiable processes are quit and the new executable is left running")
+        try check(try system.installedPIDs(at: target) == [new.processIdentifier],
+                  "the process running the new executable is accepted")
+
+        let declining = try ControlledProcess()
+        defer { declining.finish() }
+        declining.quitBehavior = .decline
+        let relaunched = IFTrialSystemProcesses(application: { _ in nil }, installedApplications: { [declining] },
+            processPath: { _ in stage }, terminationTimeout: .milliseconds(20))
+        do {
+            try await relaunched.stopStale(at: target)
+            throw TestFailure(message: "declining process must fail stopStale")
+        } catch {
+            try check(error as? IFInputError == .unavailable(
+                "process \(declining.processIdentifier) declined normal termination; installation unchanged"),
+                      "stale decline reports the existing error")
+        }
+        try check(!IFInstallationProcessLifecycle.hasExited(applicationTerminated: false,
+                                                            processID: declining.processIdentifier), "no force kill")
+
+        let earlier = try ControlledProcess(), other = try ControlledProcess()
+        defer {
+            for process in [earlier, other] { process.finish() }
+        }
+        let found = IFTrialSystemProcesses(application: { _ in nil }, installedApplications: { [earlier, other] },
+            processPath: { $0 == earlier.processIdentifier ? stage : "/tmp/else/.inkflow-install.abc/InkFlow.app" })
+        try check(try found.installedPIDs(at: target) == [earlier.processIdentifier],
+                  "prepare finds a process left in an earlier staging folder and ignores others")
+        for path in [stage, stage.replacingOccurrences(of: "/Contents/MacOS/InkFlow", with: "")] {
+            try check(IFTrialSystemProcesses.owns(path: path, target: target), "staging app path recognized")
+        }
+        print("PASS relaunch race: stale stop before launch, kept new process, declined quit, staging folder found")
+    }
     static func atomicReplacementTests() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("replacement-test-\(UUID().uuidString)")
@@ -360,6 +428,7 @@ private func check(_ value: Bool, _ message: String) throws {
         try await systemTerminationTests()
         try exitPredicateTests()
         try await trialTests()
+        try await relaunchRaceTests()
         try atomicReplacementTests()
     }
 }
