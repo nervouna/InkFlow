@@ -34,12 +34,12 @@ A failure at any step ends the request with nothing changed except the staging f
 2. The EdDSA signature is checked over those bytes, with `SUPublicEDKey` from the installed app. Nothing is written
    before this.
 3. `/Library/Application Support/io.damao.inputmethod.inkflow.updater` is created with mode 700. A leftover is
-   removed first. The bytes are written there and extracted with `/usr/bin/ditto -x -k --norsrc`. `ditto` restores ACLs, setuid bits and extended
-   attributes from the archive, and the code signature covers none of them, so `--norsrc` drops the ACLs and
-   extended attributes.
-4. `InkFlow.app` must be a real directory, not a symlink. Everything in it becomes `root:wheel` (`chown -R`), then setuid, setgid and group and
-   other write bits are removed (`chmod -R ug-s,go-w`, which also covers a setuid bit the extraction kept). `ditto` run by root gives files the user ID stored in the
-   archive, so without this the installed app would belong to a normal user.
+   removed first. The bytes are written there and extracted with `/usr/bin/ditto -x -k --norsrc`.
+4. `InkFlow.app` must be a real directory, not a symlink. Everything in it becomes `root:wheel` (`chown -R`), then
+   setuid, setgid and group and other write bits are removed (`chmod -R ug-s,go-w`). `ditto` run by root restores the
+   user ID, the modes, the ACLs and the extended attributes stored in the archive, and the code signature covers none
+   of them. `--norsrc` drops the ACLs and extended attributes. `ditto --noacl` keeps the ACLs, and `chmod -R -N`
+   follows symlinks out of the app.
 5. `SecStaticCodeCheckValidity` with strict validation, all architectures and nested code, against: Apple-issued
    Developer ID Application certificate, team `T7976FL2LP`, identifier `io.damao.inputmethod.inkflow`.
 6. `CFBundleVersion` of the extracted app must be an integer above that of the installed app.
@@ -77,10 +77,10 @@ user, including InkFlow itself, the network, the feed and the release downloads.
 | Injection into the helper | Hardened runtime, no entitlements, system libraries only (`check-bundle.sh`), environment from launchd |
 
 Accepted: a user process can keep updates from installing, also for other accounts, by keeping InkFlow from quitting.
-A process with InkFlow's signature can choose the moment, so the gap can be forced while someone types. Notarization
-is not checked again. Refusing to quit can be repeated while an update is pending, and each attempt interrupts
-InkFlow in the sessions that were asked first, for up to 30 seconds. An open file on a volume that stopped answering
-keeps the helper busy until the Mac restarts. A development build with a higher build number than the next release is not updated by it.
+It can repeat this while an update is pending, and each attempt interrupts InkFlow for up to 30 seconds in the sessions
+that were asked first. A process with InkFlow's signature can choose the moment, so the gap can be forced while someone
+types. An open file on a volume that stopped answering keeps the helper busy until the Mac restarts. Notarization is
+not checked again. A development build with a higher build number than the next release is not updated by it.
 
 ## Not checked
 
