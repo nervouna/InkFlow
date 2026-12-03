@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 @testable import InkFlowCore
 import InkFlowTestSupport
+import InkFlowUpdate
+import os
 
 enum UpdateTests {
     @MainActor static func run() async {
@@ -17,8 +19,12 @@ enum UpdateTests {
         print("PASS update failures: a failed download, a refusal and a missing helper are dropped silently")
         await byHand()
         print("PASS update by hand: sent at once with progress, cancel, the three error texts and a waiting download")
+        skipped()
+        print("PASS update skip: a skipped version stops a running or waiting automatic update and nothing else")
         await download()
         print("PASS update download: the file is open, already removed from disk and read from its start")
+        await helperConnection()
+        print("PASS update helper connection: each answer arrives once on the main thread")
     }
 
     @MainActor private static func idleInstall() {
@@ -131,6 +137,27 @@ enum UpdateTests {
         check(fixture.downloads.count == 4, "The next check starts again after every failure")
     }
 
+    @MainActor private static func skipped() {
+        let fixture = HelperFixture()
+        fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
+        fixture.updates.skip(version: "12")
+        check(!fixture.downloads[0].cancelled, "Skipping another version changes nothing")
+        fixture.updates.skip(version: "11")
+        check(fixture.downloads[0].cancelled && fixture.events.last == "updateDownload:skipped",
+              "Skipping while downloading cancels the download: \(fixture.events)")
+        check(fixture.reasons.last == "skippedVersion", "The reason is logged")
+        fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
+        fixture.finishDownload(1)
+        let waiting = fixture.downloads[1].file
+        fixture.updates.skip(version: "12")
+        check(fixture.idle.installer.isScheduled, "Another version leaves a waiting update alone")
+        fixture.updates.skip(version: "11")
+        fixture.idle.idleSeconds = IFUpdateIdleInstaller.quietPeriod
+        check(!fixture.idle.installer.check() && fixture.installs.isEmpty, "A skipped waiting update is not installed")
+        check(fixture.events.last == "updateInstall:skipped" && (try? waiting?.offset()) == nil,
+              "It is logged and its file is closed: \(fixture.events)")
+    }
+
     @MainActor private static func byHand() async {
         let fixture = HelperFixture()
         let window = FakeWindow()
@@ -140,7 +167,9 @@ enum UpdateTests {
         fixture.downloads[0].progress?(100)
         await spin()
         check(window.received == [400, 100], "Progress reaches the window: \(window.received)")
+        check(window.finished == 0, "The window keeps downloading until the file is complete")
         fixture.finishDownload(0)
+        check(window.finished == 1, "The window is told the download is complete when the file is sent")
         check(fixture.installs.count == 1 && !fixture.idle.installer.isScheduled, "It is sent at once, without idle")
         check(fixture.installs[0].signature == "sig-11" && fixture.installs[0].content == fixture.archive,
               "The helper gets the signature and the file from its start")
@@ -177,8 +206,8 @@ enum UpdateTests {
         waiting.finishDownload(0)
         let reused = FakeWindow()
         waiting.updates.installNow(waiting.offer("11"), correlation: waiting.correlation, window: reused)
-        check(waiting.downloads.count == 1 && waiting.installs.count == 1,
-              "A waiting download is used and sent at once")
+        check(waiting.downloads.count == 1 && waiting.installs.count == 1 && reused.finished == 1,
+              "A waiting download is used, sent at once and the window told it is complete")
         check(!waiting.idle.installer.isScheduled, "It no longer waits for idle")
         waiting.idle.idleSeconds = IFUpdateIdleInstaller.quietPeriod
         check(!waiting.idle.installer.check() && waiting.installs.count == 1, "It is not sent twice")
@@ -219,6 +248,43 @@ enum UpdateTests {
         if case .success? = missing.result { check(false, "A missing archive fails") }
     }
 
+    @MainActor private static func helperConnection() async {
+        let missing = NSXPCConnection(machServiceName: "io.damao.inputmethod.inkflow.tests.missing.privileged",
+                                      options: .privileged)
+        let none = await ask(missing, Data("x".utf8), nil)
+        check(none.replies == [.unreachable] && none.onMain, "A missing Mach service is unreachable once, on main")
+        for (mode, expected) in [(FakeHelper.Mode.install, IFHelperReply.installed), (.refuse, .refused),
+                                 (.hangUp, .unreachable)] {
+            let helper = FakeHelper(mode)
+            let listener = NSXPCListener.anonymous()
+            listener.delegate = helper
+            listener.resume()
+            let content = Data("archive-\(mode)".utf8)
+            let got = await ask(NSXPCConnection(listenerEndpoint: listener.endpoint), content, helper)
+            check(got.replies == [expected] && got.onMain, "\(mode) answers \(expected) once, on main: \(got.replies)")
+            check(helper.received == [content] && helper.signatures == ["sig"],
+                  "The helper receives the file's content and the signature")
+            listener.invalidate()
+        }
+    }
+
+    @MainActor private static func ask(_ connection: NSXPCConnection, _ content: Data,
+                                       _ helper: FakeHelper?) async -> (replies: [IFHelperReply], onMain: Bool) {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? content.write(to: path)
+        guard let file = try? FileHandle(forReadingFrom: path) else { return ([], false) }
+        defer { try? FileManager.default.removeItem(at: path) }
+        let answers = AnswerBox()
+        askHelper(connection, file, "sig") { reply in
+            answers.replies.append(reply)
+            answers.onMain = answers.onMain && Thread.isMainThread
+        }
+        for _ in 0..<150 where answers.replies.isEmpty { await spin() }
+        await spin()
+        await spin()
+        return (answers.replies, answers.onMain)
+    }
+
     private static func spin() async { try? await Task.sleep(for: .milliseconds(20)) }
 }
 
@@ -240,6 +306,7 @@ private final class FakeWindow: IFUpdateWindow {
     var received: [UInt64] = []
     var failures: [String] = []
     var dismissed = 0
+    var finished = 0
     var cancel: (@MainActor () -> Void)?
 
     func downloadBegan(length: UInt64, cancel: @escaping @MainActor () -> Void) {
@@ -248,6 +315,7 @@ private final class FakeWindow: IFUpdateWindow {
     }
 
     func downloadReceived(_ bytes: UInt64) { received.append(bytes) }
+    func downloadFinished() { finished += 1 }
     func fail(_ message: String) { failures.append(message) }
     func dismiss() { dismissed += 1 }
 }
@@ -319,4 +387,39 @@ private final class HelperFixture {
 @MainActor
 private final class ResultBox {
     var result: Result<FileHandle, any Error>?
+}
+
+@MainActor
+private final class AnswerBox {
+    var replies: [IFHelperReply] = []
+    var onMain = true
+}
+
+private final class FakeHelper: NSObject, IFUpdaterProtocol, NSXPCListenerDelegate, @unchecked Sendable {
+    enum Mode { case install, refuse, hangUp }
+    private let mode: Mode
+    private let state = OSAllocatedUnfairLock(initialState: (data: [Data](), signatures: [String]()))
+
+    init(_ mode: Mode) { self.mode = mode }
+
+    var received: [Data] { state.withLock { $0.data } }
+    var signatures: [String] { state.withLock { $0.signatures } }
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = NSXPCInterface(with: IFUpdaterProtocol.self)
+        connection.exportedObject = self
+        connection.resume()
+        return true
+    }
+
+    func install(_ archive: FileHandle, signature: String, reply: @escaping @Sendable (String?) -> Void) {
+        let content = archive.readDataToEndOfFile()
+        state.withLock { $0.data.append(content) }
+        state.withLock { $0.signatures.append(signature) }
+        switch mode {
+        case .install: reply(nil)
+        case .refuse: reply("no")
+        case .hangUp: NSXPCConnection.current()?.invalidate()
+        }
+    }
 }

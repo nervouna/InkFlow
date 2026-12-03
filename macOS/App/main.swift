@@ -3,7 +3,6 @@ import Sparkle
 import InkFlowCore
 import InkFlowRime
 import InkFlowUpdate
-import os
 
 private struct InkFlowUpdateHandOff: Error {}
 
@@ -21,8 +20,10 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
     private(set) var correlation = UUID()
     private var startedAt: TimeInterval?
     private var reportedTerminalOutcome = false
+    private var handsOver = false
 
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        handsOver = updateCheck == .updatesInBackground && updater.automaticallyDownloadsUpdates
         correlation = UUID()
         startedAt = ProcessInfo.processInfo.systemUptime
         reportedTerminalOutcome = false
@@ -40,7 +41,7 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
 
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate updateItem: SUAppcastItem,
                  updateCheck: SPUUpdateCheck) throws {
-        guard updateCheck == .updatesInBackground, updater.automaticallyDownloadsUpdates else { return }
+        guard handsOver else { return }
         if let offer = updateItem.helperOffer {
             updates?.downloadInBackground(offer, correlation: correlation)
             record("sparkleCheck", outcome: .completed, reason: "download")
@@ -76,11 +77,13 @@ private final class InkFlowSparkleUpdaterDelegate: NSObject, SPUUpdaterDelegate 
 @MainActor
 private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWindow {
     var install: (@MainActor (SUAppcastItem) -> Void)?
+    var skip: (@MainActor (SUAppcastItem) -> Void)?
     private var busy = false
 
     override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
+            if choice == .skip, let item = self?.skip { item(appcastItem) }
             guard choice == .install, let self else { return reply(choice) }
             reply(.dismiss)
             busy = true
@@ -93,12 +96,17 @@ private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWind
     }
 
     func downloadBegan(length: UInt64, cancel: @escaping @MainActor () -> Void) {
+        busy = true
         showDownloadInitiated { cancel() }
         showDownloadDidReceiveExpectedContentLength(length)
     }
 
     func downloadReceived(_ bytes: UInt64) {
         showDownloadDidReceiveData(ofLength: bytes)
+    }
+
+    func downloadFinished() {
+        showDownloadDidStartExtractingUpdate()
     }
 
     func fail(_ message: String) {
@@ -116,23 +124,10 @@ private final class InkFlowUpdateUserDriver: SPUStandardUserDriver, IFUpdateWind
 }
 
 @MainActor
-private func askHelper(_ file: FileHandle, _ signature: String,
-                       _ completion: @escaping @MainActor (IFHelperReply) -> Void) {
-    nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: IFUpdateProduction.name, options: .privileged)
-    connection.remoteObjectInterface = NSXPCInterface(with: IFUpdaterProtocol.self)
-    let answered = OSAllocatedUnfairLock(initialState: false)
-    let answer: @Sendable (IFHelperReply) -> Void = { reply in
-        guard answered.withLock({ taken in defer { taken = true }
-            return !taken }) else { return }
-        connection.invalidate()
-        DispatchQueue.main.async { MainActor.assumeIsolated { completion(reply) } }
-    }
-    connection.interruptionHandler = { answer(.unreachable) }
-    connection.invalidationHandler = { answer(.unreachable) }
-    connection.resume()
-    let proxy = connection.remoteObjectProxyWithErrorHandler { _ in answer(.unreachable) } as? any IFUpdaterProtocol
-    guard let proxy else { return answer(.unreachable) }
-    proxy.install(file, signature: signature) { message in answer(message == nil ? .installed : .refused) }
+private func askPrivilegedHelper(_ file: FileHandle, _ signature: String,
+                                 _ completion: @escaping @MainActor (IFHelperReply) -> Void) {
+    let connection = NSXPCConnection(machServiceName: IFUpdateProduction.name, options: .privileged)
+    askHelper(connection, file, signature, completion)
 }
 
 @MainActor
@@ -148,11 +143,12 @@ private final class InkFlowSparkleUpdaterHost {
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: delegate)
         let updates = IFHelperUpdates(
             environment: .init(autoInstall: { [weak updater] in updater?.automaticallyDownloadsUpdates ?? false },
-                               install: askHelper),
+                               install: askPrivilegedHelper),
             idle: IFUpdateIdleInstaller())
         driver.install = { [unowned driver] item in
             updates.installNow(item.helperOffer, correlation: delegate.correlation, window: driver)
         }
+        driver.skip = { updates.skip(version: $0.versionString) }
         delegate.updates = updates
         self.delegate = delegate
         self.driver = driver

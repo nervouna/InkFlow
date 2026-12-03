@@ -107,7 +107,7 @@ let package = Package(
         ),
         .target(
             name: "InkFlowCore",
-            dependencies: ["InkFlowDomain", "InkFlowRime", "InkFlowNative"],
+            dependencies: ["InkFlowDomain", "InkFlowRime", "InkFlowNative", "InkFlowUpdate"],
             path: "macOS/Sources",
             swiftSettings: strictSwiftSettings,
             linkerSettings: [

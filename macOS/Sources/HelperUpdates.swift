@@ -25,6 +25,7 @@ package enum IFHelperReply: Sendable {
 package protocol IFUpdateWindow: AnyObject, Sendable {
     func downloadBegan(length: UInt64, cancel: @escaping @MainActor () -> Void)
     func downloadReceived(_ bytes: UInt64)
+    func downloadFinished()
     func fail(_ message: String)
     func dismiss()
 }
@@ -101,6 +102,12 @@ package final class IFHelperUpdates {
         window.downloadBegan(length: offer.length, cancel: canceller(entry))
     }
 
+    package func skip(version: String) {
+        guard let entry, entry.offer.version == version, !entry.sent else { return }
+        record(entry.file == nil ? "updateDownload" : "updateInstall", .skipped, entry, reason: "skippedVersion")
+        drop(entry)
+    }
+
     private func start(_ offer: IFUpdateOffer, _ correlation: UUID, window: (any IFUpdateWindow)?) -> Entry {
         drop(self.entry)
         let entry = Entry(offer, correlation, window)
@@ -158,6 +165,7 @@ package final class IFHelperUpdates {
         guard let file = entry.file else { return }
         idle.cancel()
         entry.sent = true
+        entry.window?.downloadFinished()
         try? file.seek(toOffset: 0)
         record("updateInstall", .begin, entry)
         environment.install(file, entry.offer.signature) { [weak self] reply in self?.replied(entry, reply) }
