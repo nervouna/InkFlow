@@ -164,6 +164,7 @@ struct IFTrialFinish {
 @MainActor protocol IFTrialInstalledProcess: IFInstallationProcess {
     var executableURL: URL? { get }
     var bundleURL: URL? { get }
+    var isFinishedLaunching: Bool { get }
 }
 
 extension NSRunningApplication: IFTrialInstalledProcess {}
@@ -172,6 +173,9 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
     private let application: (pid_t) -> (any IFTrialInstalledProcess)?
     private let installedApplications: () -> [any IFTrialInstalledProcess]
     private let terminationTimeout: Duration
+    private let launchTimeout: Duration
+    private let holdTime: Duration
+    private let launch: ((URL) async throws -> Int32)?
     private let processPath: (pid_t) -> String?
     private let legacy: URL?
 
@@ -180,8 +184,13 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
     }, installedApplications: @escaping () -> [any IFTrialInstalledProcess] = {
         NSRunningApplication.runningApplications(withBundleIdentifier: IFInputIdentity.bundleID)
     }, processPath: @escaping (pid_t) -> String? = { IFTrialSystemProcesses.executablePath($0) },
-       terminationTimeout: Duration = IFInstallationProcessLifecycle.terminationTimeout) {
+       terminationTimeout: Duration = IFInstallationProcessLifecycle.terminationTimeout,
+       launchTimeout: Duration = .seconds(15), holdTime: Duration = .seconds(5),
+       launch: ((URL) async throws -> Int32)? = nil) {
+        self.launch = launch
         self.legacy = legacy
+        self.launchTimeout = launchTimeout
+        self.holdTime = holdTime
         self.processPath = processPath
         self.application = application
         self.installedApplications = installedApplications
@@ -288,5 +297,49 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
             throw IFInputError.unavailable("fresh installed executable could not be verified")
         }
         return app.processIdentifier
+    }
+
+    package func verifyStarted(_ pid: Int32) async throws {
+        guard let app = application(pid) else {
+            throw IFInputError.unavailable("cannot identify InkFlow process \(pid)")
+        }
+        func ensureRunning() throws {
+            if IFInstallationProcessLifecycle.hasExited(applicationTerminated: app.isTerminated, processID: pid) {
+                throw IFInputError.unavailable("InkFlow process \(pid) exited after it started")
+            }
+        }
+        let clock = SuspendingClock()
+        let launchDeadline = clock.now + launchTimeout
+        while true {
+            try ensureRunning()
+            if app.isFinishedLaunching { break }
+            guard clock.now < launchDeadline else {
+                throw IFInputError.unavailable("InkFlow process \(pid) did not finish launching")
+            }
+            try await Task.sleep(for: .milliseconds(100), clock: clock)
+        }
+        let holdDeadline = clock.now + holdTime
+        while clock.now < holdDeadline {
+            try await Task.sleep(for: .milliseconds(100), clock: clock)
+            try ensureRunning()
+        }
+    }
+
+    package func startAndVerify(at target: URL) async throws {
+        var checked: Int32?
+        do {
+            let pid = try await launchOne(at: target)
+            checked = pid
+            try await verifyStarted(pid)
+        } catch {
+            let others = ((try? installedPIDs(at: target)) ?? []).filter { $0 != checked }
+            guard let other = others.first else { throw error }
+            try await verifyStarted(other)
+        }
+    }
+
+    private func launchOne(at target: URL) async throws -> Int32 {
+        if let launch { return try await launch(target) }
+        return try await launchAndVerify(at: target, excluding: [])
     }
 }

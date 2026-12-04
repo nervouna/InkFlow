@@ -61,7 +61,7 @@ package struct IFUpdateInstallation: Sendable {
         let new = try build(of: app), old = try build(of: target)
         guard new > old else { throw IFUpdateRefusal("build \(new) is not above the installed build \(old)") }
         IFUpdateLog.note("verified build \(new) over \(old)")
-        try replace(app)
+        try replace(app, build: new)
     }
 
     private func read(_ archive: FileHandle) throws -> Data {
@@ -115,7 +115,7 @@ package struct IFUpdateInstallation: Sendable {
         return build
     }
 
-    private func replace(_ app: String) throws {
+    private func replace(_ app: String, build: Int) throws {
         let users = sessions.users()
         IFUpdateLog.note("InkFlow runs for \(users)")
         var stopped: [uid_t] = []
@@ -135,13 +135,33 @@ package struct IFUpdateInstallation: Sendable {
             throw IFUpdateRefusal("the swap failed: \(error)")
         }
         IFUpdateLog.note("swapped")
-        restart(users)
+        guard restart(users) || users.isEmpty else {
+            throw rollBack(app, users: users, message: "build \(build) did not start")
+        }
     }
 
-    private func restart(_ users: [uid_t]) {
-        for uid in users {
-            if sessions.start(uid) { IFUpdateLog.note("started for \(uid)") }
-            else { IFUpdateLog.refuse("start failed for \(uid)") }
+    private func rollBack(_ app: String, users: [uid_t], message: String) -> IFUpdateRefusal {
+        do {
+            try IFAtomicAppReplacement.replace(
+                candidate: URL(fileURLWithPath: app), target: URL(fileURLWithPath: target))
+        } catch {
+            return IFUpdateRefusal("\(message) and the previous app could not be put back: \(error)")
         }
+        IFUpdateLog.note("swapped back")
+        sessions.kill(app + "/Contents/MacOS/InkFlow")
+        restart(users)
+        return IFUpdateRefusal("\(message); the previous app is back")
+    }
+
+    @discardableResult
+    private func restart(_ users: [uid_t]) -> Bool {
+        var started = false
+        for uid in users {
+            if sessions.start(uid) {
+                IFUpdateLog.note("started for \(uid)")
+                started = true
+            } else { IFUpdateLog.refuse("start failed for \(uid)") }
+        }
+        return started
     }
 }

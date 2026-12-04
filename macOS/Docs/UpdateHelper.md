@@ -43,9 +43,14 @@ injected, so `test.sh settings` runs it without Sparkle, the network or launchd.
   download that version again. Both leave an `IFUpdateProblem` in `IFUpdateProblemStore` (one JSON value under
   `updateProblem` in `UserDefaults`), which `IFUpdaterAccess` shows in 「设置 → 更新」 with the date, the message and
   a link to the release page. It is hidden once a download finishes, an install succeeds or InkFlow runs a build at
-  least as new as the version. Whether a background check hands over is decided in
-  `mayPerform`, before the feed is fetched, because Sparkle picks its own driver at that moment and a toggle switched
-  off meanwhile must not let it install. Choosing Skip in Sparkle's window drops a matching download that was not sent.
+  least as new as the version. Just before the file is sent, the same problem with the refusal text is stored under
+  `updateSent`, without telling the window. The helper quits InkFlow and usually answers nobody: the next start moves
+  `updateSent` to `updateProblem`, which shows nothing if the app is now the new build and the refusal if the previous
+  app is back or the swap failed, and the version is not downloaded again in the background. A reply while InkFlow
+  still runs replaces it, and a newer version or a click on Install is still tried. Whether a background check hands
+  over is decided in `mayPerform`, before the feed is fetched, because Sparkle picks its own driver at that moment and
+  a toggle switched off meanwhile must not let it install. Choosing Skip in Sparkle's window drops a matching download
+  that was not sent.
 - **By hand.** A subclass of `SPUStandardUserDriver` turns an Install click in Sparkle's window into `.dismiss`,
   then shows Sparkle's progress window for our download and sends the file at once. A waiting automatic download of
   the same version is used instead of a new one. A failure appears in Sparkle's error window, opened from
@@ -68,7 +73,8 @@ injected, so `test.sh settings` runs it without Sparkle, the network or launchd.
 
 ## Order of an installation
 
-A failure at any step ends the request with nothing changed except the staging folder, which is always removed.
+A failure at steps 1 to 9 ends the request with nothing changed except the staging folder, which is always removed.
+If the new app starts in none of the sessions at step 10, the previous app is put back.
 
 1. The handle must be a regular file of at most 256 MB (`fstat`). It is read once into memory.
 2. The EdDSA signature is checked over those bytes, with `SUPublicEDKey` from the installed app. Nothing is written
@@ -87,13 +93,28 @@ A failure at any step ends the request with nothing changed except the staging f
 8. InkFlow is quit in each of their sessions. If one refuses, nothing is replaced, the sessions already stopped are
    started again and the request fails.
 9. One `renameatx_np(RENAME_SWAP)` replaces the app. If it fails, the stopped sessions are started again.
-10. InkFlow is started in those sessions. This also quits a process macOS started from the old copy in between. A start
-    that fails is logged and does not undo the swap.
+10. InkFlow is started in each of those sessions, in order, and each result is logged. This also quits a process macOS
+    started from the old copy in between. One session in which it starts proves the build: the request succeeds, and a
+    failure in another session (a user who logged out, for example) is only logged. If there are sessions and it starts
+    in none of them, the helper swaps the two apps back with the same call, then kills every process that runs the new
+    copy (now in the staging folder) with `SIGKILL`, starts InkFlow in all those sessions again and fails the request
+    with `build 7 did not start; the previous app is back`. The swap comes before the kill, so that macOS cannot start
+    the new copy again in between. `SIGKILL`, because a copy that hangs before its event loop does not answer a normal
+    quit. If the swap back fails, the new app stays, nothing is killed and the reply is `build 7 did not start and the
+    previous app could not be put back: ...`. If the previous app does not start either, that is logged and nothing more
+    is tried: there is no second swap. A start that fails after a declined quit or a failed swap is only logged.
 
-The session steps run as the user through `launchctl asuser <uid> sudo -u '#<uid>' -H <helper> --quit` or `--start`, with
-the helper inside the installed app. Root uses only the exit status and kills a step after 30 seconds. The paths, the
-owner, the requirement and the session steps are parameters of `IFUpdateInstallation`; the daemon passes only
-`IFUpdateProduction`.
+The session steps run as the user through `launchctl asuser <uid> sudo -u '#<uid>' -H <helper> --quit` or `--start`,
+with the helper inside the installed app. Root uses only the exit status and kills a step after 45 seconds (10 to stop
+a stale copy, 15 to finish launching, 5 to stay alive, and a margin). `--start` opens the app and counts it as started
+when the process has finished launching (`NSRunningApplication.isFinishedLaunching`, true once the app runs
+`NSApp.run()`, after its recovery, engine setup and `IMKServer` creation) and has stayed alive for 5 more seconds. It
+fails as soon as the process has exited or when the 15 seconds are over, polling every 100 milliseconds on the
+suspending clock, so that a Mac that sleeps meanwhile does not use up the time. If the checked process fails, `--start`
+looks once for another process at the target path and checks that one the same way, because macOS may start the new
+copy by itself while the user types and the instance that was opened then exits. A hanging copy gets no second check.
+The installer package uses `launchAndVerify` alone. The paths, the owner, the requirement and the session steps are
+parameters of `IFUpdateInstallation`; the daemon passes only `IFUpdateProduction`.
 
 ## Threat model
 
@@ -113,14 +134,21 @@ user, including InkFlow itself, the network, the feed and the release downloads.
 | One stolen key | Both are needed: the app must satisfy the Developer ID requirement with its seal intact. What the seal does not cover (owner, modes, ACLs) is set by the helper, not by the archive |
 | A new app a user could change | Everything is made `root:wheel` without group and other write before the code check and the swap |
 | Symlinks in shared folders | `/Library`, its `Application Support`, `Input Methods` and `LaunchDaemons` are writable by root only |
-| Influence through the session steps | They run as the user. Root uses only the exit status and a 30 second limit |
+| Influence through the session steps | They run as the user. Root uses only the exit status and a 45 second limit |
+| A new copy that cannot start | The previous app is swapped back first, then the copy in the staging folder (root only) is killed |
 | Injection into the helper | Hardened runtime, no entitlements, system libraries only (`check-bundle.sh`), environment from launchd |
 
 Accepted: a user process can keep updates from installing, also for other accounts, by keeping InkFlow from quitting.
-It can repeat this while an update is pending, and each attempt interrupts InkFlow for up to 30 seconds in the sessions
+It can repeat this while an update is pending, and each attempt interrupts InkFlow for up to 45 seconds in the sessions
 that were asked first. A process with InkFlow's signature can choose the moment, so the gap can be forced while someone
-types. An open file on a volume that stopped answering keeps the helper busy until the Mac restarts. Notarization is
-not checked again. A development build with a higher build number than the next release is not updated by it.
+types. A user process that ends InkFlow during the 20 second check makes the helper put the previous app back, and the
+previous app then reads whatever the new one already wrote to the user's data. A logout or an orderly restart during
+the check does the same; a power loss keeps the new app. If the swap back fails, the previous app is deleted with the
+staging folder. Only the `InkFlow` executable is killed, not a dictionary worker that it started. The rollback is done
+by the helper of the installed version, so it protects updates from the first release that has it, not the update to
+that release. An open file on a volume that stopped answering keeps the helper busy until the Mac restarts.
+Notarization is not checked again. A development build with a higher build number than the next release is not
+updated by it.
 
 ## Not checked
 

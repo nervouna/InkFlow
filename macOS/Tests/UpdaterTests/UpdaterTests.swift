@@ -82,8 +82,9 @@ private struct Fixture {
     let stage: String
     let events = Events()
 
-    init(users: [uid_t] = [], declineQuit: uid_t? = nil, failStart: Bool = false,
-         requirement: String = testRequirement, onQuit: Hook = Hook()) throws {
+    init(users: [uid_t] = [], declineQuit: uid_t? = nil,
+         failStart: @escaping @Sendable (uid_t, String) -> Bool = { _, _ in false },
+         requirement: String = testRequirement, onQuit: Hook = Hook(), onStart: Hook = Hook()) throws {
         scratch = try makeScratch()
         let user = String(cString: getpwuid(getuid()).pointee.pw_name)
         var groups = [gid_t](repeating: 0, count: 64)
@@ -108,8 +109,14 @@ private struct Fixture {
                     return uid != declineQuit
                 },
                 start: { [events, target] uid in
-                    events.add("start \(uid) build \(buildNumber(target))")
-                    return !failStart
+                    let build = buildNumber(target)
+                    events.add("start \(uid) build \(build)")
+                    onStart.run()
+                    return !failStart(uid, build)
+                },
+                kill: { [events, target, stage] path in
+                    let staged = path == stage + "/InkFlow.app/Contents/MacOS/InkFlow"
+                    events.add("kill \(staged ? "staged" : path) build \(buildNumber(target))")
                 }))
     }
 
@@ -287,11 +294,49 @@ private struct Fixture {
         try check(declined.events.all == ["quit 501 build 5", "quit 502 build 5", "start 501 build 5"],
                   "a declined quit starts the stopped sessions again: \(declined.events.all)")
 
-        let failing = try Fixture(users: [501], failStart: true)
-        defer { try? FileManager.default.removeItem(atPath: failing.scratch) }
-        try check(try failing.request(try failing.archive()) == nil, "a failed start does not fail the installation")
-        try check(buildNumber(failing.target) == "7", "a failed start keeps the new app")
-        try check(failing.events.all == ["quit 501 build 5", "start 501 build 7"], "start tried: \(failing.events.all)")
+        let rolled = try Fixture(users: [501, 502], failStart: { _, build in build == "7" })
+        defer { try? FileManager.default.removeItem(atPath: rolled.scratch) }
+        let reply = try rolled.request(try rolled.archive())
+        try check(reply?.contains("build 7 did not start; the previous app is back") == true,
+                  "the reply names the build: \(String(describing: reply))")
+        try check(buildNumber(rolled.target) == "5", "the previous app is back")
+        try check(!FileManager.default.fileExists(atPath: rolled.stage), "staging folder removed after the rollback")
+        let order = ["quit 501 build 5", "quit 502 build 5", "start 501 build 7", "start 502 build 7",
+                     "kill staged build 5", "start 501 build 5", "start 502 build 5"]
+        try check(rolled.events.all == order, "swap back, kill, start the previous app: \(rolled.events.all)")
+
+        for failing: uid_t in [501, 502] {
+            let partial = try Fixture(users: [501, 502], failStart: { uid, build in uid == failing && build == "7" })
+            defer { try? FileManager.default.removeItem(atPath: partial.scratch) }
+            try check(try partial.request(try partial.archive()) == nil, "one session that starts proves the build")
+            try check(buildNumber(partial.target) == "7", "the new app stays when \(failing) does not start")
+            let kept = ["quit 501 build 5", "quit 502 build 5", "start 501 build 7", "start 502 build 7"]
+            try check(partial.events.all == kept, "both sessions are tried, nothing is killed: \(partial.events.all)")
+        }
+
+        let broken = try Fixture(users: [501, 502], failStart: { _, _ in true })
+        defer { try? FileManager.default.removeItem(atPath: broken.scratch) }
+        let answer = try broken.request(try broken.archive())
+        try check(answer?.contains("build 7 did not start") == true, "the failure names the build")
+        try check(buildNumber(broken.target) == "5", "the previous app is back although it does not start either")
+        try check(broken.events.all == order, "each old app is tried once and nothing more: \(broken.events.all)")
+
+        let stuck = Hook()
+        let fixed = try Fixture(users: [501], failStart: { _, build in build == "7" }, onStart: stuck)
+        defer { try? FileManager.default.removeItem(atPath: fixed.scratch) }
+        let folder = fixed.scratch + "/Library/Input Methods"
+        stuck.set { _ = chmod(folder, 0o555) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        let kept = try fixed.request(try fixed.archive())
+        try check(kept?.contains("build 7 did not start and") == true, "the reply names the build: \(kept ?? "")")
+        try check(kept?.contains("the previous app could not be put back") == true, "the reply says so: \(kept ?? "")")
+        try check(buildNumber(fixed.target) == "7", "a failed swap back keeps the new app")
+        try check(fixed.events.all == ["quit 501 build 5", "start 501 build 7"], "not killed: \(fixed.events.all)")
+
+        let plain = try Fixture(users: [], failStart: { _, _ in true })
+        defer { try? FileManager.default.removeItem(atPath: plain.scratch) }
+        try check(try plain.request(try plain.archive()) == nil, "no session means no start and no check")
+        try check(buildNumber(plain.target) == "7" && plain.events.all.isEmpty, "not started: \(plain.events.all)")
 
         let swap = try Fixture(users: [501])
         defer { try? FileManager.default.removeItem(atPath: swap.scratch) }
@@ -348,6 +393,12 @@ private struct Fixture {
         try check(IFUpdateSessions.users(running: other) == [getuid()], "the other copy is found at its own path only")
         try check(IFUpdateSessions.users(running: scratch + "/wanted/Other").isEmpty, "a name alone finds nothing")
         try check(children.allSatisfy(\.isRunning), "the copies were running while they were looked up")
+        IFUpdateSessions.kill(running: wanted)
+        try check(IFUpdateSessions.users(running: wanted).isEmpty, "the system kill ends the copy at the path")
+        try check(IFUpdateSessions.users(running: other) == [getuid()] && children[0].isRunning,
+                  "the copy at another path is left alone")
+        children[1].waitUntilExit()
+        try check(children[1].terminationStatus == SIGKILL, "the copy was killed")
 
         try check(IFUpdateSessions.command(uid: 501, helper: "/h", step: "--quit")
                   == ["asuser", "501", "/usr/bin/sudo", "-u", "#501", "-H", "/h", "--quit"], "session command")

@@ -15,6 +15,7 @@ private func check(_ value: Bool, _ message: String) throws {
         private var exitTask: Task<Void, Never>?
         var processIdentifier: pid_t { child.processIdentifier }
         var isTerminated = false
+        var isFinishedLaunching = true
         var executableURL: URL?
         var bundleURL: URL?
         var quitBehavior = QuitBehavior.exit
@@ -49,6 +50,74 @@ private func check(_ value: Bool, _ message: String) throws {
             case .exitAndDecline: finish(); return false
             }
         }
+    }
+
+    @MainActor private final class StartingProcess: IFTrialInstalledProcess {
+        let processIdentifier: pid_t
+        var isTerminated = false
+        var isFinishedLaunching = false
+        init(pid: pid_t = getpid()) { processIdentifier = pid }
+        var executableURL: URL?
+        var bundleURL: URL?
+        func terminate() -> Bool { true }
+
+        func change(after delay: Duration, _ action: @escaping @MainActor (StartingProcess) -> Void) {
+            Task { @MainActor in
+                try? await Task.sleep(for: delay)
+                action(self)
+            }
+        }
+    }
+
+    @MainActor static func verifyStartedTests() async throws {
+        func verify(_ process: StartingProcess?, launch: Duration = .seconds(5),
+                    hold: Duration = .milliseconds(300)) async -> Bool {
+            let processes = IFTrialSystemProcesses(application: { _ in process }, launchTimeout: launch, holdTime: hold)
+            return (try? await processes.verifyStarted(getpid())) != nil
+        }
+        let steady = StartingProcess()
+        steady.change(after: .milliseconds(50)) { $0.isFinishedLaunching = true }
+        try check(await verify(steady), "a process that finishes launching and stays is accepted")
+        let silent = StartingProcess()
+        let began = ContinuousClock.now
+        try check(await verify(silent, launch: .milliseconds(300)) == false, "a process that never launches is refused")
+        try check(ContinuousClock.now - began >= .milliseconds(300), "it is given the whole launch time")
+        let early = StartingProcess()
+        early.change(after: .milliseconds(50)) { $0.isTerminated = true }
+        let waited = ContinuousClock.now
+        try check(await verify(early) == false, "a process that exits before it finishes launching is refused")
+        try check(ContinuousClock.now - waited < .seconds(2), "it is refused as soon as it exited")
+        let late = StartingProcess()
+        late.change(after: .milliseconds(30)) { $0.isFinishedLaunching = true }
+        late.change(after: .milliseconds(150)) { $0.isTerminated = true }
+        try check(await verify(late, hold: .seconds(2)) == false, "a process that exits during the hold is refused")
+        try check(await verify(nil) == false, "a process nobody can identify is refused")
+        let target = URL(fileURLWithPath: "/tmp/second-look/InkFlow.app")
+        let path = target.path + "/Contents/MacOS/InkFlow"
+        func second(first: StartingProcess, other: StartingProcess?) -> IFTrialSystemProcesses {
+            let all = [first] + (other.map { [$0] } ?? [])
+            return IFTrialSystemProcesses(
+                application: { pid in all.first { $0.processIdentifier == pid } },
+                installedApplications: { all }, processPath: { _ in path },
+                launchTimeout: .milliseconds(300), holdTime: .milliseconds(200),
+                launch: { _ in first.processIdentifier })
+        }
+        let gone = StartingProcess()
+        gone.change(after: .milliseconds(30)) { $0.isTerminated = true }
+        let other = StartingProcess(pid: getppid())
+        other.change(after: .milliseconds(30)) { $0.isFinishedLaunching = true }
+        try await second(first: gone, other: other).startAndVerify(at: target)
+        let broken = StartingProcess(pid: getppid())
+        broken.change(after: .milliseconds(30)) { $0.isTerminated = true }
+        do {
+            try await second(first: gone, other: broken).startAndVerify(at: target)
+            throw TestFailure(message: "the other process decides the result")
+        } catch is IFInputError {}
+        do {
+            try await second(first: StartingProcess(), other: nil).startAndVerify(at: target)
+            throw TestFailure(message: "a hanging copy and no other process is refused")
+        } catch is IFInputError {}
+        print("PASS verify started: launches and stays, never launches, exits early, exits during the hold")
     }
 
     @MainActor static func trialExitObservationTest() async throws {
@@ -480,6 +549,7 @@ private func check(_ value: Bool, _ message: String) throws {
         print("PASS atomic replacement: first install, swap keeps the old app in the candidate slot, failed replacement leaves the installed app intact")
     }
     @MainActor static func main() async throws {
+        try await verifyStartedTests()
         try await trialExitObservationTest()
         try await trialPrepareExitObservationTest()
         try await systemTerminationTests()
