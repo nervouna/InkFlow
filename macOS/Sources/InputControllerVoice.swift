@@ -68,6 +68,7 @@ final class IFInputControllerVoice {
     var hasPendingCorrection: Bool { learning.hasPendingCorrection }
     var hasLearningObservation: Bool { learning.hasObservation }
     var correctionOverride: CorrectionOverride?
+    var sessionLimits = VoiceSession.Limits()
     var isActive: Bool { token != nil || starting }
     var isDelivering: Bool { deliveryDepth > 0 }
     var blocksRime: Bool { isActive || isDelivering }
@@ -315,7 +316,7 @@ final class IFInputControllerVoice {
             }
         } }
         var aliasEvidence: VoiceAliasRewriter.Result?
-        let model = VoiceSession(applyAliases: { [weak self] transcript in
+        let model = VoiceSession(limits: sessionLimits, applyAliases: { [weak self] transcript in
             let result = VoiceAliasRewriter.result(transcript, snapshot: aliasSnapshot)
             if result.hitCount > 0 {
                 self?.emitEffectiveness(.init(source: .voiceAlias, event: .hit, count: result.hitCount))

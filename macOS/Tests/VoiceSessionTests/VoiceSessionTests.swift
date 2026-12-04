@@ -10,6 +10,85 @@ struct VoiceSessionTests {
         }
         precondition(condition(), "Timed out awaiting synthetic completion")
     }
+    @MainActor static func recordingLimitFinalizes() async throws {
+        var results: [VoiceSession.Outcome] = []
+        var requests: [UUID] = []
+        var limits = VoiceSession.Limits()
+        limits.recording = .milliseconds(5)
+        let session = VoiceSession(limits: limits, onPreview: { _ in }, onRequestFinalize: { requests.append($0) },
+                                   onFinish: { results.append($0) })
+        let id = session.start()
+        session.receiveFinal("录音", id: id)
+        try await waitUntil { requests == [id] }
+        try await Task.sleep(for: .milliseconds(30))
+        precondition(results.isEmpty, "The recording limit requests finalization and does not finish by itself")
+        session.stop(id: id)
+        precondition(requests == [id], "A stop after the recording limit does not request finalization again")
+        session.finalized(transcript: "录音", id: id)
+        precondition(results == [.completed(rawFinal: "录音", insertedFinal: "录音", usedRawFallback: false)],
+                     "The recording limit completes with the finalized transcript")
+        session.finalized(transcript: "录音", id: id)
+        precondition(results.count == 1, "A late finalized after the recording limit adds no second result")
+    }
+
+    @MainActor static func tailTimeoutCommitsShownText() async throws {
+        var results: [VoiceSession.Outcome] = []
+        var limits = VoiceSession.Limits()
+        limits.tail = .milliseconds(5)
+        let session = VoiceSession(limits: limits, onPreview: { _ in }, onRequestFinalize: { _ in },
+                                   onFinish: { results.append($0) })
+        let id = session.start()
+        session.receiveFinal("已确认", id: id)
+        session.receiveVolatile("未完", id: id)
+        session.stop(id: id)
+        try await waitUntil { !results.isEmpty }
+        precondition(results == [.completed(rawFinal: "已确认未完", insertedFinal: "已确认未完", usedRawFallback: false)],
+                     "A tail timeout commits the final segments and the volatile text already shown")
+    }
+
+    @MainActor static func tailTimeoutRunsAliasesWithoutPolish() async throws {
+        var results: [VoiceSession.Outcome] = []
+        var requests: [String] = []
+        var limits = VoiceSession.Limits()
+        limits.tail = .milliseconds(5)
+        let session = VoiceSession(limits: limits,
+            applyAliases: { $0.replacingOccurrences(of: "codux", with: "Codex") },
+            correct: { text in
+                requests.append(text)
+                return text + "。"
+            },
+            onPreview: { _ in }, onRequestFinalize: { _ in }, onFinish: { results.append($0) })
+        let id = session.start()
+        session.receiveFinal("用 codux", id: id)
+        session.stop(id: id)
+        try await waitUntil { !results.isEmpty }
+        precondition(requests.isEmpty, "A tail timeout does not send the transcript for polish")
+        precondition(results == [.completed(rawFinal: "用 codux", insertedFinal: "用 Codex", usedRawFallback: true)],
+                     "A tail timeout with polish set falls back to the aliased shown text")
+        session.finalized(transcript: "用 codux", id: id)
+        session.recognitionFailed(id: id)
+        try await Task.sleep(for: .milliseconds(30))
+        precondition(results.count == 1, "A late finalized or recognitionFailed adds no second result")
+    }
+
+    @MainActor static func tailTimeoutWithoutTextFails() async throws {
+        var results: [VoiceSession.Outcome] = []
+        var limits = VoiceSession.Limits()
+        limits.tail = .milliseconds(5)
+        let session = VoiceSession(limits: limits, onPreview: { _ in }, onRequestFinalize: { _ in },
+                                   onFinish: { results.append($0) })
+        let first = session.start()
+        session.receiveFinal("旧", id: first)
+        session.stop(id: first)
+        session.finalized(transcript: "旧", id: first)
+        let second = session.start()
+        session.stop(id: second)
+        try await waitUntil { results.count == 2 }
+        precondition(results == [.completed(rawFinal: "旧", insertedFinal: "旧", usedRawFallback: false),
+                                 .failed(.finalizationTimedOut)],
+                     "A tail timeout without shown text fails, and the previous session's text is not kept")
+    }
+
     @MainActor static func main() async throws {
         var results: [VoiceSession.Outcome] = []
         var requests: [String] = []
@@ -82,7 +161,8 @@ struct VoiceSessionTests {
         timeout.receiveFinal("partial", id: timeoutID)
         timeout.stop(id: timeoutID)
         try await waitUntil { !results.isEmpty }
-        precondition(results == [.failed(.finalizationTimedOut)])
+        precondition(results == [.completed(rawFinal: "partial", insertedFinal: "partial", usedRawFallback: false)],
+                     "A tail timeout with shown text commits that text instead of deleting it")
         results = []
         limits.tail = .seconds(1); limits.correctionWait = .milliseconds(5)
         let deadline = VoiceSession(limits: limits, correct: { _ in
@@ -246,6 +326,10 @@ struct VoiceSessionTests {
         let tooManyID = smallRanges.start()
         for _ in 0..<513 { smallRanges.receiveFinal("字", id: tooManyID) }
         precondition(results == [.failed(.boundExceeded)])
+        try await recordingLimitFinalizes()
+        try await tailTimeoutCommitsShownText()
+        try await tailTimeoutRunsAliasesWithoutPolish()
+        try await tailTimeoutWithoutTextFails()
         print("Voice session and transport tests passed")
 
 

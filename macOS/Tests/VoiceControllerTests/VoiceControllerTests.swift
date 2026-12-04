@@ -133,7 +133,43 @@ struct VoiceControllerTests {
         await editAttributionReentrancy()
         await postInsertionPersistenceReentrancy()
         await detectedCorrectionImmediateUndo()
+        await sessionLimits()
         print("PASS voice controller: selected-text transactions, post-insertion learning, hold/toggle, UTF16 marks, exact-once fallback, target ownership, reentrancy and independent settings")
+    }
+
+    @MainActor static func sessionLimits() async {
+        let held = VoiceHarness()
+        defer { held.close() }
+        var recording = VoiceSession.Limits()
+        recording.recording = .milliseconds(30)
+        held.controller.voice.sessionLimits = recording
+        held.hold()
+        for _ in 0..<100 where held.fake.starts == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        let callbacks = held.fake.callbacks!
+        for _ in 0..<100 where held.fake.stops == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        check(held.fake.stops == 1 && held.controller.voice.isActive,
+              "Recording limit stops recognition while Right Shift is still held")
+        callbacks.onFinalized("限时")
+        check(held.client.insertions.count == 1 && held.client.document == "前🙂限时",
+              "Recording limit commits the finalized text exactly once")
+        _ = held.rightShift(false)
+        for _ in 0..<20 { await Task.yield() }
+        check(held.fake.stops == 1 && held.fake.starts == 1 && !held.controller.voice.isActive,
+              "Releasing Right Shift after the limit neither stops nor starts a session")
+
+        let continuous = VoiceHarness()
+        defer { continuous.close() }
+        var tail = VoiceSession.Limits()
+        tail.tail = .milliseconds(30)
+        continuous.controller.voice.sessionLimits = tail
+        await continuous.start()
+        continuous.fake.callbacks?.onVolatile("自动")
+        continuous.key()
+        for _ in 0..<100 where continuous.client.insertions.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        check(continuous.client.insertions.count == 1 && continuous.client.document == "前🙂自动",
+              "Tail timeout commits the shown marked text exactly once")
+        check(continuous.client.mark.location == NSNotFound && !continuous.controller.voice.isActive,
+              "Tail timeout leaves no voice mark and no active session")
     }
 
     @MainActor static func postInsertionCorrectionObservation() {
