@@ -33,6 +33,7 @@ struct UpdateSettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("settings.updates.problem")
                         Spacer()
                         Link("下载安装包", destination: URL(string: "https://github.com/nervouna/InkFlow/releases/latest")!)
