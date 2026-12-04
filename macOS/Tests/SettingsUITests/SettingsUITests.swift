@@ -1131,9 +1131,12 @@ private final class SettingsUpdaterState {
     var manualChecks = 0
     var problem: IFUpdateProblem?
 
-    lazy var access = IFUpdaterAccess(
+    lazy var access: IFUpdaterAccess = IFUpdaterAccess(
         readAutomaticChecks: { [weak self] in self?.automaticChecks ?? false },
-        writeAutomaticChecks: { [weak self] in self?.automaticChecks = $0 },
+        writeAutomaticChecks: { [weak self] in
+            self?.automaticChecks = $0
+            self?.access.updaterPreferencesDidChange()
+        },
         readAutomaticDownloads: { [weak self] in self?.automaticDownloads ?? false },
         writeAutomaticDownloads: { [weak self] in self?.automaticDownloads = $0 },
         readAllowsAutomaticUpdates: { [weak self] in self?.automaticChecks ?? false },
