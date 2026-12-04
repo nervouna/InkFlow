@@ -104,7 +104,10 @@ final class VoiceSession {
 
     private func tailExpired(id token: UUID) {
         guard id == token else { return }
-        guard let shown = shownTranscript, !shown.isEmpty else { finish(.failed(.finalizationTimedOut)); return }
+        guard let shown = shownTranscript, !shown.isEmpty else {
+            finish(.failed(.finalizationTimedOut))
+            return
+        }
         useRawFallback()
         finalized(transcript: shown, id: token)
     }

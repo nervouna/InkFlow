@@ -53,7 +53,10 @@ struct VoiceSessionTests {
         limits.tail = .milliseconds(5)
         let session = VoiceSession(limits: limits,
             applyAliases: { $0.replacingOccurrences(of: "codux", with: "Codex") },
-            correct: { text in requests.append(text); return text + "。" },
+            correct: { text in
+                requests.append(text)
+                return text + "。"
+            },
             onPreview: { _ in }, onRequestFinalize: { _ in }, onFinish: { results.append($0) })
         let id = session.start()
         session.receiveFinal("用 codux", id: id)

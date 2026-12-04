@@ -138,7 +138,8 @@ struct VoiceControllerTests {
     }
 
     @MainActor static func sessionLimits() async {
-        let held = VoiceHarness(); defer { held.close() }
+        let held = VoiceHarness()
+        defer { held.close() }
         var recording = VoiceSession.Limits()
         recording.recording = .milliseconds(30)
         held.controller.voice.sessionLimits = recording
@@ -156,7 +157,8 @@ struct VoiceControllerTests {
         check(held.fake.stops == 1 && held.fake.starts == 1 && !held.controller.voice.isActive,
               "Releasing Right Shift after the limit neither stops nor starts a session")
 
-        let continuous = VoiceHarness(); defer { continuous.close() }
+        let continuous = VoiceHarness()
+        defer { continuous.close() }
         var tail = VoiceSession.Limits()
         tail.tail = .milliseconds(30)
         continuous.controller.voice.sessionLimits = tail
