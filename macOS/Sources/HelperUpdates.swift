@@ -21,6 +21,50 @@ package enum IFHelperReply: Sendable {
     case unreachable
 }
 
+package struct IFUpdateProblem: Codable, Equatable, Sendable {
+    package let version: String
+    package let message: String
+    package let date: Date
+    package let retries: Bool
+
+    package init(version: String, message: String, date: Date, retries: Bool) {
+        self.version = version
+        self.message = message
+        self.date = date
+        self.retries = retries
+    }
+}
+
+@MainActor
+package final class IFUpdateProblemStore {
+    private static let key = "updateProblem"
+    private let defaults: UserDefaults
+    private let build: Int
+
+    package var onChange: (@MainActor () -> Void)?
+
+    package init(defaults: UserDefaults, build: Int) {
+        self.defaults = defaults
+        self.build = build
+    }
+
+    package var current: IFUpdateProblem? {
+        guard let data = defaults.data(forKey: Self.key),
+              let problem = try? JSONDecoder().decode(IFUpdateProblem.self, from: data),
+              let version = Int(problem.version), version > build else { return nil }
+        return problem
+    }
+
+    package func set(_ problem: IFUpdateProblem?) {
+        if let problem, let data = try? JSONEncoder().encode(problem) {
+            defaults.set(data, forKey: Self.key)
+        } else {
+            defaults.removeObject(forKey: Self.key)
+        }
+        onChange?()
+    }
+}
+
 @MainActor
 package protocol IFUpdateWindow: AnyObject, Sendable {
     func downloadBegan(length: UInt64, cancel: @escaping @MainActor () -> Void)
@@ -47,8 +91,11 @@ package final class IFHelperUpdates {
         package var download: Download
         package var install: Install
         package var record: Record
+        package var problems: IFUpdateProblemStore
+        package var now: @MainActor () -> Date
 
         package init(autoInstall: @escaping @MainActor () -> Bool, install: @escaping Install,
+                     problems: IFUpdateProblemStore, now: @escaping @MainActor () -> Date = { Date() },
                      download: @escaping Download = IFUpdateDownloader.start,
                      record: @escaping Record = { event, outcome, reason, correlation, error in
                          IFUpdateDiagnostics.record(event: event, outcome: outcome, reason: reason,
@@ -56,6 +103,8 @@ package final class IFHelperUpdates {
                      }) {
             self.autoInstall = autoInstall
             self.install = install
+            self.problems = problems
+            self.now = now
             self.download = download
             self.record = record
         }
@@ -87,6 +136,10 @@ package final class IFHelperUpdates {
 
     package func downloadInBackground(_ offer: IFUpdateOffer, correlation: UUID) {
         if entry?.offer.version == offer.version { return }
+        if let problem = environment.problems.current, problem.version == offer.version, !problem.retries {
+            environment.record("updateDownload", .skipped, "notInstalledBefore", correlation, nil)
+            return
+        }
         _ = start(offer, correlation, window: nil)
     }
 
@@ -141,12 +194,14 @@ package final class IFHelperUpdates {
         entry.cancelDownload = nil
         switch result {
         case .success(let file):
+            environment.problems.set(nil)
             entry.file = file
             record("updateDownload", .completed, entry)
             if entry.window != nil { return send(entry) }
             idle.schedule { [weak self] in self?.idleMoment(entry) }
         case .failure(let error):
             record("updateDownload", .failed, entry, error: error)
+            setProblem(entry, error.localizedDescription, retries: true)
             entry.window?.fail(error.localizedDescription)
             self.entry = nil
         }
@@ -176,15 +231,23 @@ package final class IFHelperUpdates {
         drop(entry, dismissing: false)
         switch reply {
         case .installed:
+            environment.problems.set(nil)
             record("updateInstall", .completed, entry)
             entry.window?.dismiss()
         case .refused:
+            setProblem(entry, Self.refusedText, retries: false)
             record("updateInstall", .failed, entry, reason: "refused")
             entry.window?.fail(Self.refusedText)
         case .unreachable:
+            setProblem(entry, Self.unreachableText, retries: false)
             record("updateInstall", .failed, entry, reason: "helperUnreachable")
             entry.window?.fail(Self.unreachableText)
         }
+    }
+
+    private func setProblem(_ entry: Entry, _ message: String, retries: Bool) {
+        environment.problems.set(IFUpdateProblem(version: entry.offer.version, message: message,
+                                                 date: environment.now(), retries: retries))
     }
 
     private func drop(_ entry: Entry?, dismissing: Bool = true) {

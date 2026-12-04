@@ -38,8 +38,12 @@ injected, so `test.sh settings` runs it without Sparkle, the network or launchd.
   is not logged as a failure. `IFUpdateDownloader` fetches the archive off the main thread. A finished download goes
   to `IFUpdateIdleInstaller`; at the idle moment, with the toggle still on, the open file and the feed item's
   `sparkle:edSignature` go to the helper. A download being fetched or waiting is not fetched again by the next
-  check, and a different version replaces it. A failed download, a refusal and a missing helper are logged and
-  dropped without a window; the next daily check starts again. Whether a background check hands over is decided in
+  check, and a different version replaces it. A failed download is logged, dropped without a window and downloaded
+  again by the next daily check. A refusal or a missing helper is logged too, and the next daily checks do not
+  download that version again. Both leave an `IFUpdateProblem` in `IFUpdateProblemStore` (one JSON value under
+  `updateProblem` in `UserDefaults`), which `IFUpdaterAccess` shows in 「设置 → 更新」 with the date, the message and
+  a link to the release page. It is hidden once a download finishes, an install succeeds or InkFlow runs a build at
+  least as new as the version. Whether a background check hands over is decided in
   `mayPerform`, before the feed is fetched, because Sparkle picks its own driver at that moment and a toggle switched
   off meanwhile must not let it install. Choosing Skip in Sparkle's window drops a matching download that was not sent.
 - **By hand.** A subclass of `SPUStandardUserDriver` turns an Install click in Sparkle's window into `.dismiss`,

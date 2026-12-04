@@ -12,6 +12,7 @@ package final class IFUpdaterAccess: ObservableObject {
     private let writeAutomaticDownloads: @MainActor (Bool) -> Void
     private let readAllowsAutomaticUpdates: @MainActor () -> Bool
     private let readCanCheckForUpdates: @MainActor () -> Bool
+    private let readProblem: @MainActor () -> IFUpdateProblem?
     private let performCheckForUpdates: @MainActor () -> Void
     private let performStartUpdater: @MainActor () -> Void
     private var observations: [NSKeyValueObservation] = []
@@ -23,6 +24,7 @@ package final class IFUpdaterAccess: ObservableObject {
                  writeAutomaticDownloads: @escaping @MainActor (Bool) -> Void,
                  readAllowsAutomaticUpdates: @escaping @MainActor () -> Bool,
                  readCanCheckForUpdates: @escaping @MainActor () -> Bool,
+                 readProblem: @escaping @MainActor () -> IFUpdateProblem?,
                  performCheckForUpdates: @escaping @MainActor () -> Void,
                  performStartUpdater: @escaping @MainActor () -> Void) {
         self.readAutomaticChecks = readAutomaticChecks
@@ -31,6 +33,7 @@ package final class IFUpdaterAccess: ObservableObject {
         self.writeAutomaticDownloads = writeAutomaticDownloads
         self.readAllowsAutomaticUpdates = readAllowsAutomaticUpdates
         self.readCanCheckForUpdates = readCanCheckForUpdates
+        self.readProblem = readProblem
         self.performCheckForUpdates = performCheckForUpdates
         self.performStartUpdater = performStartUpdater
     }
@@ -47,6 +50,7 @@ package final class IFUpdaterAccess: ObservableObject {
 
     package var allowsAutomaticUpdates: Bool { readAllowsAutomaticUpdates() }
     package var canCheckForUpdates: Bool { readCanCheckForUpdates() }
+    package var problem: IFUpdateProblem? { readProblem() }
     package func checkForUpdates() { performCheckForUpdates() }
     package func startUpdater() { performStartUpdater() }
 
