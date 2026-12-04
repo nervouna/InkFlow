@@ -19,7 +19,7 @@ package enum IFUpdateProduction {
     package static let stage = "/Library/Application Support/" + name
     package static let owner = "root:wheel"
     package static let helper = target + "/Contents/MacOS/InkFlowUpdater"
-    package static let sessionTimeout: TimeInterval = 30
+    package static let sessionTimeout: TimeInterval = 45
     package static let idleTimeout: TimeInterval = 60
     package static let requirement = "anchor apple generic"
         + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"

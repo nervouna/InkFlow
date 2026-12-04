@@ -38,6 +38,7 @@ package struct IFUpdateProblem: Codable, Equatable, Sendable {
 @MainActor
 package final class IFUpdateProblemStore {
     private static let key = "updateProblem"
+    private static let sentKey = "updateSent"
     private let defaults: UserDefaults
     private let build: Int
 
@@ -46,6 +47,10 @@ package final class IFUpdateProblemStore {
     package init(defaults: UserDefaults, build: Int) {
         self.defaults = defaults
         self.build = build
+        if let sent = defaults.data(forKey: Self.sentKey) {
+            defaults.set(sent, forKey: Self.key)
+            defaults.removeObject(forKey: Self.sentKey)
+        }
     }
 
     package var current: IFUpdateProblem? {
@@ -61,7 +66,13 @@ package final class IFUpdateProblemStore {
         } else {
             defaults.removeObject(forKey: Self.key)
         }
+        defaults.removeObject(forKey: Self.sentKey)
         onChange?()
+    }
+
+    package func sent(_ problem: IFUpdateProblem) {
+        guard let data = try? JSONEncoder().encode(problem) else { return }
+        defaults.set(data, forKey: Self.sentKey)
     }
 }
 
@@ -223,6 +234,8 @@ package final class IFHelperUpdates {
         entry.window?.downloadFinished()
         try? file.seek(toOffset: 0)
         record("updateInstall", .begin, entry)
+        environment.problems.sent(IFUpdateProblem(version: entry.offer.version, message: Self.refusedText,
+                                                  date: environment.now(), retries: false))
         environment.install(file, entry.offer.signature) { [weak self] reply in self?.replied(entry, reply) }
     }
 

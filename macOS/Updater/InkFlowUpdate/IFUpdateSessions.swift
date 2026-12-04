@@ -23,25 +23,37 @@ package struct IFUpdateSessions: Sendable {
     package let users: @Sendable () -> [uid_t]
     package let quit: @Sendable (uid_t) -> Bool
     package let start: @Sendable (uid_t) -> Bool
+    package let kill: @Sendable (String) -> Void
 
     package init(users: @escaping @Sendable () -> [uid_t], quit: @escaping @Sendable (uid_t) -> Bool,
-                 start: @escaping @Sendable (uid_t) -> Bool) {
+                 start: @escaping @Sendable (uid_t) -> Bool, kill: @escaping @Sendable (String) -> Void) {
         self.users = users
         self.quit = quit
         self.start = start
+        self.kill = kill
     }
 
-    package static func users(running executable: String) -> [uid_t] {
+    private static func processes(running executable: String) -> [(pid: pid_t, uid: uid_t)] {
         var pids = [pid_t](repeating: 0, count: 16384)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        var found = Set<uid_t>()
+        var found: [(pid: pid_t, uid: uid_t)] = []
         for pid in pids.prefix(max(Int(count), 0)) where IFTrialSystemProcesses.executablePath(pid) == executable {
             var info = proc_bsdinfo()
             if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 {
-                found.insert(info.pbi_uid)
+                found.append((pid, info.pbi_uid))
             }
         }
-        return found.sorted()
+        return found
+    }
+
+    package static func users(running executable: String) -> [uid_t] {
+        Set(processes(running: executable).map(\.uid)).sorted()
+    }
+
+    package static func kill(running executable: String, timeout: TimeInterval = 5) {
+        for process in processes(running: executable) { Darwin.kill(process.pid, SIGKILL) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !processes(running: executable).isEmpty, Date() < deadline { usleep(50_000) }
     }
 
     package static func command(uid: uid_t, helper: String, step: String) -> [String] {
@@ -54,6 +66,7 @@ package struct IFUpdateSessions: Sendable {
             return ifUpdateRun("/bin/launchctl", arguments, timeout: timeout) == 0
         }
         return IFUpdateSessions(
-            users: { users(running: executable) }, quit: { step($0, "--quit") }, start: { step($0, "--start") })
+            users: { users(running: executable) }, quit: { step($0, "--quit") }, start: { step($0, "--start") },
+            kill: { kill(running: $0) })
     }
 }

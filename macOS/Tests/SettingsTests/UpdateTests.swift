@@ -19,6 +19,8 @@ enum UpdateTests {
         print("PASS update failures: a failed download is retried, a refusal is not downloaded again")
         problemStore()
         print("PASS update problem store: the problem survives a restart, hides after a newer build and ignores damage")
+        sentUpdate()
+        print("PASS update sent: a sent update that did not take shows the problem and is not fetched again")
         await byHand()
         print("PASS update by hand: sent at once with progress, cancel, the three error texts and a waiting download")
         skipped()
@@ -184,6 +186,40 @@ enum UpdateTests {
               "Damaged data counts as no problem")
         fixture.problems.set(nil)
         check(changes == 2 && fixture.problems.current == nil, "Clearing removes the problem and notifies once")
+        fixture.problems.sent(problem)
+        check(changes == 2 && fixture.problems.current == nil, "A sent problem shows nothing and does not notify")
+        check(IFUpdateProblemStore(defaults: fixture.defaults, build: 10).current == problem,
+              "A sent problem becomes the problem when the store starts again")
+        check(fixture.defaults.data(forKey: "updateSent") == nil, "It leaves the second key")
+    }
+
+    @MainActor private static func sentUpdate() {
+        let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
+        fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
+        fixture.finishDownload(0)
+        fixture.idle.idleSeconds = IFUpdateIdleInstaller.quietPeriod
+        check(fixture.idle.installer.check() && fixture.installs.count == 1, "It is sent")
+        check(fixture.problems.current == nil, "A sent update shows nothing while InkFlow runs")
+        let text = IFHelperUpdates.refusedText
+        let restarted = HelperFixture(suite: fixture.suite)
+        check(restarted.problems.current == restarted.problem("11", text, retries: false),
+              "The old build after the restart shows the problem: \(String(describing: restarted.problems.current))")
+        restarted.updates.downloadInBackground(restarted.offer("11"), correlation: restarted.correlation)
+        check(restarted.downloads.isEmpty && restarted.events.last == "updateDownload:skipped",
+              "The sent version is not downloaded again: \(restarted.events)")
+        restarted.updates.downloadInBackground(restarted.offer("12"), correlation: restarted.correlation)
+        check(restarted.downloads.count == 1, "A newer version is downloaded")
+        let updated = HelperFixture(suite: fixture.suite, build: 11)
+        check(updated.problems.current == nil, "The new build after the restart shows nothing")
+        fixture.installs[0].reply(.refused)
+        check(fixture.defaults.data(forKey: "updateSent") == nil, "A reply replaces the sent problem")
+        check(HelperFixture(suite: fixture.suite).problems.current == fixture.problem("11", text, retries: false),
+              "The reply is what is shown")
+        fixture.problems.sent(fixture.problem("11", text, retries: false))
+        fixture.problems.set(nil)
+        check(fixture.defaults.data(forKey: "updateSent") == nil && fixture.problems.current == nil,
+              "Clearing removes a sent problem too")
     }
 
     @MainActor private static func skipped() {
@@ -408,9 +444,16 @@ private final class HelperFixture {
     var reasons: [String] = []
     var errors: [Int] = []
     var correlations: [UUID] = []
-    let suite = "io.damao.inkflow.tests.update.\(UUID().uuidString)"
+    let suite: String
+    let build: Int
     lazy var defaults = UserDefaults(suiteName: suite)!
-    lazy var problems = IFUpdateProblemStore(defaults: defaults, build: 10)
+    lazy var problems = IFUpdateProblemStore(defaults: defaults, build: build)
+
+    init(suite: String = "io.damao.inkflow.tests.update.\(UUID().uuidString)", build: Int = 10) {
+        self.suite = suite
+        self.build = build
+    }
+
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     lazy var updates = IFHelperUpdates(
         environment: .init(
