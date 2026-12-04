@@ -27,6 +27,7 @@ final class VoiceSession {
     private var finalTranscript: String?
     private var aliasedTranscript: String?
     private var segments: [String] = []
+    private var shownTranscript: String?
     private var corrected: String?
     private var rawFallback = false
     private var worker: Task<Void, Never>?
@@ -49,8 +50,9 @@ final class VoiceSession {
         let token = UUID()
         id = token; stopped = false; finalTranscript = nil; aliasedTranscript = nil
         segments = []; corrected = nil; rawFallback = false
+        shownTranscript = nil
         recordingTimer = timer(after: limits.recording, id: token) { session in
-            session.finish(.failed(.boundExceeded))
+            session.stop(id: token)
         }
         return token
     }
@@ -59,6 +61,7 @@ final class VoiceSession {
         guard id == token, finalTranscript == nil else { return }
         let preview = segments.joined() + text
         guard preview.utf16.count <= limits.textUTF16 else { finish(.failed(.boundExceeded)); return }
+        shownTranscript = preview
         onPreview(preview)
     }
 
@@ -69,6 +72,7 @@ final class VoiceSession {
             finish(.failed(.boundExceeded)); return
         }
         segments.append(text)
+        shownTranscript = segments.joined()
         onPreview(segments.joined())
     }
 
@@ -76,7 +80,7 @@ final class VoiceSession {
         guard id == token, !stopped else { return }
         stopped = true
         recordingTimer?.cancel(); recordingTimer = nil
-        tailTimer = timer(after: limits.tail, id: token) { $0.finish(.failed(.finalizationTimedOut)) }
+        tailTimer = timer(after: limits.tail, id: token) { session in session.tailExpired(id: token) }
         if correct != nil {
             correctionTimer = timer(after: limits.correctionWait, id: token) { session in
                 session.useRawFallback()
@@ -96,6 +100,13 @@ final class VoiceSession {
         tailTimer?.cancel(); tailTimer = nil
         launchWorker(aliased, id: token)
         completeIfReady()
+    }
+
+    private func tailExpired(id token: UUID) {
+        guard id == token else { return }
+        guard let shown = shownTranscript, !shown.isEmpty else { finish(.failed(.finalizationTimedOut)); return }
+        useRawFallback()
+        finalized(transcript: shown, id: token)
     }
 
     func recognitionFailed(id token: UUID) {
@@ -159,6 +170,7 @@ final class VoiceSession {
         tailTimer?.cancel(); tailTimer = nil
         correctionTimer?.cancel(); correctionTimer = nil
         segments = []; corrected = nil; finalTranscript = nil; aliasedTranscript = nil
+        shownTranscript = nil
         onFinish(outcome)
     }
 
