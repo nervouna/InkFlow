@@ -338,6 +338,17 @@ struct SettingsUITests {
               && control("settings.updates.download")["enabled"] as? Bool == false,
               "Disabling checks preserves the user's automatic-download choice")
         updaterState.access.automaticallyDownloadsUpdates = false
+        check(IFAccessibilityTree(window).filter { $0["id"] as? String == "settings.updates.problem" }.isEmpty,
+              "No problem section without a problem")
+        updaterState.problem = IFUpdateProblem(version: "300", message: IFHelperUpdates.refusedText, date: Date(),
+                                               retries: false)
+        updaterState.access.updaterPreferencesDidChange()
+        drainEvents()
+        _ = control("settings.updates.problem")
+        _ = control("settings.updates.package")
+        updaterState.problem = nil
+        updaterState.access.updaterPreferencesDidChange()
+        drainEvents()
         window.contentViewController = SettingsHostingController(rootView: SettingsView(settings: settings))
         drainEvents()
         print("PASS update settings layout: Sparkle-backed preferences, default-off state, daily schedule copy, standard actions and KVO refresh")
@@ -1118,6 +1129,7 @@ private final class SettingsUpdaterState {
     var automaticChecks = false
     var automaticDownloads = false
     var manualChecks = 0
+    var problem: IFUpdateProblem?
 
     lazy var access = IFUpdaterAccess(
         readAutomaticChecks: { [weak self] in self?.automaticChecks ?? false },
@@ -1126,6 +1138,7 @@ private final class SettingsUpdaterState {
         writeAutomaticDownloads: { [weak self] in self?.automaticDownloads = $0 },
         readAllowsAutomaticUpdates: { [weak self] in self?.automaticChecks ?? false },
         readCanCheckForUpdates: { true },
+        readProblem: { [weak self] in self?.problem },
         performCheckForUpdates: { [weak self] in self?.manualChecks += 1 },
         performStartUpdater: {}
     )

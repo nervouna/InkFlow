@@ -137,13 +137,13 @@ private final class InkFlowSparkleUpdaterHost {
     private let delegate: InkFlowSparkleUpdaterDelegate
     private let updates: IFHelperUpdates
 
-    init() {
+    init(problems: IFUpdateProblemStore) {
         let delegate = InkFlowSparkleUpdaterDelegate()
         let driver = InkFlowUpdateUserDriver(hostBundle: .main, delegate: nil)
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: delegate)
         let updates = IFHelperUpdates(
             environment: .init(autoInstall: { [weak updater] in updater?.automaticallyDownloadsUpdates ?? false },
-                               install: askPrivilegedHelper),
+                               install: askPrivilegedHelper, problems: problems),
             idle: IFUpdateIdleInstaller())
         driver.install = { [unowned driver] item in
             updates.installNow(item.helperOffer, correlation: delegate.correlation, window: driver)
@@ -171,7 +171,9 @@ private final class InkFlowSparkleUpdaterHost {
 
 @MainActor
 private func makeSparkleUpdaterAccess() -> IFUpdaterAccess {
-    let host = InkFlowSparkleUpdaterHost()
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    let problems = IFUpdateProblemStore(defaults: .standard, build: Int(build ?? "") ?? 0)
+    let host = InkFlowSparkleUpdaterHost(problems: problems)
     let sparkleUpdater = host.updater
     let access = IFUpdaterAccess(
         readAutomaticChecks: { [host] in host.updater.automaticallyChecksForUpdates },
@@ -180,9 +182,11 @@ private func makeSparkleUpdaterAccess() -> IFUpdaterAccess {
         writeAutomaticDownloads: { [host] in host.updater.automaticallyDownloadsUpdates = $0 },
         readAllowsAutomaticUpdates: { [host] in host.updater.allowsAutomaticUpdates },
         readCanCheckForUpdates: { [host] in host.updater.canCheckForUpdates },
+        readProblem: { [problems] in problems.current },
         performCheckForUpdates: { [host] in host.check() },
         performStartUpdater: { [host] in host.start() }
     )
+    problems.onChange = { [weak access] in access?.updaterPreferencesDidChange() }
     for observation in [
         sparkleUpdater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak access] _, _ in
             Task { @MainActor [weak access] in access?.updaterPreferencesDidChange() }

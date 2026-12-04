@@ -16,7 +16,9 @@ enum UpdateTests {
         toggleOff()
         print("PASS update toggle: turning automatic installs off before the idle moment installs nothing")
         failures()
-        print("PASS update failures: a failed download, a refusal and a missing helper are dropped silently")
+        print("PASS update failures: a failed download is retried, a refusal is not downloaded again")
+        problemStore()
+        print("PASS update problem store: the problem survives a restart, hides after a newer build and ignores damage")
         await byHand()
         print("PASS update by hand: sent at once with progress, cancel, the three error texts and a waiting download")
         skipped()
@@ -58,6 +60,7 @@ enum UpdateTests {
 
     @MainActor private static func automatic() {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         check(fixture.downloads.count == 1 && fixture.downloads[0].url == fixture.offer("11").url,
               "An automatic update starts one download of the feed's archive")
@@ -80,6 +83,7 @@ enum UpdateTests {
 
     @MainActor private static func replacement() {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         check(fixture.downloads.count == 1, "The same version is not downloaded while it downloads")
@@ -102,6 +106,7 @@ enum UpdateTests {
 
     @MainActor private static func toggleOff() {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         fixture.finishDownload(0)
         fixture.autoInstall = false
@@ -116,29 +121,74 @@ enum UpdateTests {
 
     @MainActor private static func failures() {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         fixture.downloads[0].completion(.failure(URLError(.notConnectedToInternet)))
         check(!fixture.idle.installer.isScheduled && fixture.installs.isEmpty, "A failed download is dropped")
         check(fixture.events.last == "updateDownload:failed", "It is logged: \(fixture.events)")
         check(fixture.errors == [URLError.notConnectedToInternet.rawValue], "Only its error code is kept")
-        for (index, reply) in [IFHelperReply.refused, .unreachable].enumerated() {
-            fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
-            check(fixture.downloads.count == index + 2, "The next check starts again")
-            fixture.finishDownload(index + 1)
+        let system = URLError(.notConnectedToInternet).localizedDescription
+        check(fixture.problems.current == fixture.problem("11", system, retries: true),
+              "A failed automatic download is remembered and retried: \(String(describing: fixture.problems.current))")
+        fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
+        check(fixture.downloads.count == 2, "A failed download starts again at the next check")
+        fixture.finishDownload(1)
+        check(fixture.problems.current == nil, "A finished download clears the problem")
+        fixture.idle.idleSeconds = IFUpdateIdleInstaller.quietPeriod
+        check(fixture.idle.installer.check() && fixture.installs.count == 1, "It is sent")
+        fixture.installs[0].reply(.refused)
+        check(fixture.events.last == "updateInstall:failed" && fixture.reasons.last == "refused",
+              "The answer is logged: \(fixture.events)")
+        check(fixture.problems.current == fixture.problem("11", IFHelperUpdates.refusedText, retries: false),
+              "A refused automatic update is remembered: \(String(describing: fixture.problems.current))")
+        for (version, reply, text, reason) in [
+            ("14", IFHelperReply.refused, IFHelperUpdates.refusedText, "refused"),
+            ("15", .unreachable, IFHelperUpdates.unreachableText, "helperUnreachable"),
+        ] {
+            fixture.updates.downloadInBackground(fixture.offer(version), correlation: fixture.correlation)
+            fixture.finishDownload(fixture.downloads.count - 1)
             fixture.idle.idleSeconds = IFUpdateIdleInstaller.quietPeriod
-            check(fixture.idle.installer.check() && fixture.installs.count == index + 1, "It is sent")
-            fixture.installs[index].reply(reply)
-            let reason = reply == .refused ? "refused" : "helperUnreachable"
+            check(fixture.idle.installer.check(), "It is sent")
+            fixture.installs.last?.reply(reply)
             check(fixture.events.last == "updateInstall:failed" && fixture.reasons.last == reason,
                   "The answer is logged: \(fixture.events)")
             check(!fixture.idle.installer.isScheduled, "A failed install is not retried")
+            check(fixture.problems.current == fixture.problem(version, text, retries: false),
+                  "\(reply) is remembered without a retry: \(String(describing: fixture.problems.current))")
         }
-        fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
-        check(fixture.downloads.count == 4, "The next check starts again after every failure")
+        let downloads = fixture.downloads.count
+        fixture.updates.downloadInBackground(fixture.offer("15"), correlation: fixture.correlation)
+        check(fixture.downloads.count == downloads && fixture.events.last == "updateDownload:skipped"
+              && fixture.reasons.last == "notInstalledBefore",
+              "The version that the helper did not install is not downloaded again: \(fixture.events)")
+        fixture.updates.downloadInBackground(fixture.offer("16"), correlation: fixture.correlation)
+        check(fixture.downloads.count == downloads + 1, "Another version is downloaded")
+    }
+
+    @MainActor private static func problemStore() {
+        let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
+        var changes = 0
+        fixture.problems.onChange = { changes += 1 }
+        let problem = fixture.problem("11", "更新没有安装，墨流保持原样。", retries: false)
+        fixture.problems.set(problem)
+        check(changes == 1 && fixture.problems.current == problem, "A set problem is kept and notifies once")
+        check(IFUpdateProblemStore(defaults: fixture.defaults, build: 10).current == problem,
+              "A new store on the same defaults returns the problem after a restart")
+        check(IFUpdateProblemStore(defaults: fixture.defaults, build: 11).current == nil,
+              "A build equal to the version hides the problem")
+        check(IFUpdateProblemStore(defaults: fixture.defaults, build: 12).current == nil,
+              "A later build hides the problem")
+        fixture.defaults.set(Data("damaged".utf8), forKey: "updateProblem")
+        check(IFUpdateProblemStore(defaults: fixture.defaults, build: 10).current == nil,
+              "Damaged data counts as no problem")
+        fixture.problems.set(nil)
+        check(changes == 2 && fixture.problems.current == nil, "Clearing removes the problem and notifies once")
     }
 
     @MainActor private static func skipped() {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         fixture.updates.downloadInBackground(fixture.offer("11"), correlation: fixture.correlation)
         fixture.updates.skip(version: "12")
         check(!fixture.downloads[0].cancelled, "Skipping another version changes nothing")
@@ -160,6 +210,7 @@ enum UpdateTests {
 
     @MainActor private static func byHand() async {
         let fixture = HelperFixture()
+        defer { fixture.removeDefaults() }
         let window = FakeWindow()
         fixture.updates.installNow(fixture.offer("11"), correlation: fixture.correlation, window: window)
         check(fixture.downloads.count == 1 && window.lengths == [1_000], "A click downloads with the progress window")
@@ -183,6 +234,8 @@ enum UpdateTests {
             fixture.finishDownload(fixture.downloads.count - 1)
             fixture.installs.last?.reply(reply)
             check(window.failures == [text], "\(reply) shows \(text): \(window.failures)")
+            check(fixture.problems.current == fixture.problem("11", text, retries: false),
+                  "\(reply) by hand is remembered without a retry: \(String(describing: fixture.problems.current))")
         }
         let failing = FakeWindow()
         fixture.updates.installNow(fixture.offer("11"), correlation: fixture.correlation, window: failing)
@@ -190,13 +243,17 @@ enum UpdateTests {
         fixture.downloads.last?.completion(.failure(error))
         check(failing.failures == [error.localizedDescription] && !fixture.idle.installer.isScheduled,
               "A failed download shows the system's text: \(failing.failures)")
+        check(fixture.problems.current == fixture.problem("11", error.localizedDescription, retries: true),
+              "A failed download by hand is remembered and retried: \(String(describing: fixture.problems.current))")
 
         let cancelled = FakeWindow()
         let installs = fixture.installs.count
+        let remembered = fixture.problems.current
         fixture.updates.installNow(fixture.offer("11"), correlation: fixture.correlation, window: cancelled)
         cancelled.cancel?()
         check(fixture.downloads.last?.cancelled == true && cancelled.failures.isEmpty && cancelled.dismissed == 1,
               "Cancel stops the download and closes the window without an error")
+        check(fixture.problems.current == remembered, "Cancel leaves an existing problem alone")
         fixture.finishDownload(fixture.downloads.count - 1)
         check(fixture.installs.count == installs && (try? fixture.downloads.last?.file?.offset()) == nil,
               "A download that was complete when it was cancelled is closed and not sent")
@@ -205,6 +262,7 @@ enum UpdateTests {
         check(fixture.downloads.last?.cancelled == false, "Install works again after a cancel")
 
         let waiting = HelperFixture()
+        defer { waiting.removeDefaults() }
         waiting.updates.downloadInBackground(waiting.offer("11"), correlation: waiting.correlation)
         waiting.finishDownload(0)
         let reused = FakeWindow()
@@ -218,6 +276,7 @@ enum UpdateTests {
         check(reused.failures == [IFHelperUpdates.refusedText], "The window that took it over shows the answer")
 
         let running = HelperFixture()
+        defer { running.removeDefaults() }
         running.updates.downloadInBackground(running.offer("11"), correlation: running.correlation)
         running.updates.installNow(running.offer("11"), correlation: running.correlation, window: FakeWindow())
         check(running.downloads.count == 2 && running.downloads[0].cancelled,
@@ -349,12 +408,18 @@ private final class HelperFixture {
     var reasons: [String] = []
     var errors: [Int] = []
     var correlations: [UUID] = []
+    let suite = "io.damao.inkflow.tests.update.\(UUID().uuidString)"
+    lazy var defaults = UserDefaults(suiteName: suite)!
+    lazy var problems = IFUpdateProblemStore(defaults: defaults, build: 10)
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
     lazy var updates = IFHelperUpdates(
         environment: .init(
             autoInstall: { [unowned self] in autoInstall },
             install: { [unowned self] file, signature, reply in
                 installs.append(FakeInstall(signature: signature, content: file.readDataToEndOfFile(), reply: reply))
             },
+            problems: problems,
+            now: { [unowned self] in now },
             download: { [unowned self] url, progress, completion in
                 let index = downloads.count
                 downloads.append(FakeDownload(url: url, progress: progress, completion: completion))
@@ -371,6 +436,14 @@ private final class HelperFixture {
     func offer(_ version: String) -> IFUpdateOffer {
         IFUpdateOffer(version: version, url: URL(string: "https://example.invalid/\(version).zip")!, length: 1_000,
                       signature: "sig-\(version)")
+    }
+
+    func problem(_ version: String, _ message: String, retries: Bool) -> IFUpdateProblem {
+        IFUpdateProblem(version: version, message: message, date: now, retries: retries)
+    }
+
+    func removeDefaults() {
+        defaults.removePersistentDomain(forName: suite)
     }
 
     func finishDownload(_ index: Int) {
