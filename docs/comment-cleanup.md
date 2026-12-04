@@ -1,8 +1,8 @@
 # Code comment cleanup
 
-Put code decisions and cross-language contracts in the closest maintained project documentation.
-Use GitHub issues to track shortcuts that leave a defect. Delete comments that repeat the code or describe
-superseded behavior.
+Agents maintain this code and read it more reliably than prose beside it: a comment is neither compiled nor
+tested, so it drifts, and an agent that trusts a stale one makes the wrong change. Names, types, small functions
+and tests state behavior; decisions go in the closest project doc, which CI checks, and shortcuts in issues.
 
 ## Lint and inventory
 
