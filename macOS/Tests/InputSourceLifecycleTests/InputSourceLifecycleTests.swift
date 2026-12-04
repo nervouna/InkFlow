@@ -53,9 +53,10 @@ private func check(_ value: Bool, _ message: String) throws {
     }
 
     @MainActor private final class StartingProcess: IFTrialInstalledProcess {
-        let processIdentifier = getpid()
+        let processIdentifier: pid_t
         var isTerminated = false
         var isFinishedLaunching = false
+        init(pid: pid_t = getpid()) { processIdentifier = pid }
         var executableURL: URL?
         var bundleURL: URL?
         func terminate() -> Bool { true }
@@ -91,6 +92,31 @@ private func check(_ value: Bool, _ message: String) throws {
         late.change(after: .milliseconds(150)) { $0.isTerminated = true }
         try check(await verify(late, hold: .seconds(2)) == false, "a process that exits during the hold is refused")
         try check(await verify(nil) == false, "a process nobody can identify is refused")
+        let target = URL(fileURLWithPath: "/tmp/second-look/InkFlow.app")
+        let path = target.path + "/Contents/MacOS/InkFlow"
+        func second(first: StartingProcess, other: StartingProcess?) -> IFTrialSystemProcesses {
+            let all = [first] + (other.map { [$0] } ?? [])
+            return IFTrialSystemProcesses(
+                application: { pid in all.first { $0.processIdentifier == pid } },
+                installedApplications: { all }, processPath: { _ in path },
+                launchTimeout: .milliseconds(300), holdTime: .milliseconds(200),
+                launch: { _ in first.processIdentifier })
+        }
+        let gone = StartingProcess()
+        gone.change(after: .milliseconds(30)) { $0.isTerminated = true }
+        let other = StartingProcess(pid: getppid())
+        other.change(after: .milliseconds(30)) { $0.isFinishedLaunching = true }
+        try await second(first: gone, other: other).startAndVerify(at: target)
+        let broken = StartingProcess(pid: getppid())
+        broken.change(after: .milliseconds(30)) { $0.isTerminated = true }
+        do {
+            try await second(first: gone, other: broken).startAndVerify(at: target)
+            throw TestFailure(message: "the other process decides the result")
+        } catch is IFInputError {}
+        do {
+            try await second(first: StartingProcess(), other: nil).startAndVerify(at: target)
+            throw TestFailure(message: "a hanging copy and no other process is refused")
+        } catch is IFInputError {}
         print("PASS verify started: launches and stays, never launches, exits early, exits during the hold")
     }
 

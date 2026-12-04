@@ -175,6 +175,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
     private let terminationTimeout: Duration
     private let launchTimeout: Duration
     private let holdTime: Duration
+    private let launch: ((URL) async throws -> Int32)?
     private let processPath: (pid_t) -> String?
     private let legacy: URL?
 
@@ -184,7 +185,9 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         NSRunningApplication.runningApplications(withBundleIdentifier: IFInputIdentity.bundleID)
     }, processPath: @escaping (pid_t) -> String? = { IFTrialSystemProcesses.executablePath($0) },
        terminationTimeout: Duration = IFInstallationProcessLifecycle.terminationTimeout,
-       launchTimeout: Duration = .seconds(15), holdTime: Duration = .seconds(5)) {
+       launchTimeout: Duration = .seconds(15), holdTime: Duration = .seconds(5),
+       launch: ((URL) async throws -> Int32)? = nil) {
+        self.launch = launch
         self.legacy = legacy
         self.launchTimeout = launchTimeout
         self.holdTime = holdTime
@@ -320,5 +323,23 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
             try await Task.sleep(for: .milliseconds(100), clock: clock)
             try ensureRunning()
         }
+    }
+
+    package func startAndVerify(at target: URL) async throws {
+        var checked: Int32?
+        do {
+            let pid = try await launchOne(at: target)
+            checked = pid
+            try await verifyStarted(pid)
+        } catch {
+            let others = ((try? installedPIDs(at: target)) ?? []).filter { $0 != checked }
+            guard let other = others.first else { throw error }
+            try await verifyStarted(other)
+        }
+    }
+
+    private func launchOne(at target: URL) async throws -> Int32 {
+        if let launch { return try await launch(target) }
+        return try await launchAndVerify(at: target, excluding: [])
     }
 }

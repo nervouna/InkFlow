@@ -51,9 +51,15 @@ package struct IFUpdateSessions: Sendable {
     }
 
     package static func kill(running executable: String, timeout: TimeInterval = 5) {
-        for process in processes(running: executable) { Darwin.kill(process.pid, SIGKILL) }
         let deadline = Date().addingTimeInterval(timeout)
-        while !processes(running: executable).isEmpty, Date() < deadline { usleep(50_000) }
+        repeat {
+            let found = processes(running: executable)
+            if found.isEmpty { return }
+            for process in found where IFTrialSystemProcesses.executablePath(process.pid) == executable {
+                Darwin.kill(process.pid, SIGKILL)
+            }
+            usleep(50_000)
+        } while Date() < deadline
     }
 
     package static func command(uid: uid_t, helper: String, step: String) -> [String] {

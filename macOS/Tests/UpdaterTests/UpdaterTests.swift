@@ -294,25 +294,32 @@ private struct Fixture {
         try check(declined.events.all == ["quit 501 build 5", "quit 502 build 5", "start 501 build 5"],
                   "a declined quit starts the stopped sessions again: \(declined.events.all)")
 
-        let rolled = try Fixture(users: [501, 502], failStart: { uid, build in uid == 502 && build == "7" })
+        let rolled = try Fixture(users: [501, 502], failStart: { _, build in build == "7" })
         defer { try? FileManager.default.removeItem(atPath: rolled.scratch) }
         let reply = try rolled.request(try rolled.archive())
-        try check(reply?.contains("build 7 did not start for user 502; the previous app is back") == true,
-                  "the reply names the build and the user: \(String(describing: reply))")
+        try check(reply?.contains("build 7 did not start; the previous app is back") == true,
+                  "the reply names the build: \(String(describing: reply))")
         try check(buildNumber(rolled.target) == "5", "the previous app is back")
         try check(!FileManager.default.fileExists(atPath: rolled.stage), "staging folder removed after the rollback")
         let order = ["quit 501 build 5", "quit 502 build 5", "start 501 build 7", "start 502 build 7",
                      "kill staged build 5", "start 501 build 5", "start 502 build 5"]
         try check(rolled.events.all == order, "swap back, kill, start the previous app: \(rolled.events.all)")
 
+        for failing: uid_t in [501, 502] {
+            let partial = try Fixture(users: [501, 502], failStart: { uid, build in uid == failing && build == "7" })
+            defer { try? FileManager.default.removeItem(atPath: partial.scratch) }
+            try check(try partial.request(try partial.archive()) == nil, "one session that starts proves the build")
+            try check(buildNumber(partial.target) == "7", "the new app stays when \(failing) does not start")
+            let kept = ["quit 501 build 5", "quit 502 build 5", "start 501 build 7", "start 502 build 7"]
+            try check(partial.events.all == kept, "both sessions are tried, nothing is killed: \(partial.events.all)")
+        }
+
         let broken = try Fixture(users: [501, 502], failStart: { _, _ in true })
         defer { try? FileManager.default.removeItem(atPath: broken.scratch) }
         let answer = try broken.request(try broken.archive())
-        try check(answer?.contains("build 7 did not start for user 501") == true, "the first failure ends the starts")
+        try check(answer?.contains("build 7 did not start") == true, "the failure names the build")
         try check(buildNumber(broken.target) == "5", "the previous app is back although it does not start either")
-        let tried = ["quit 501 build 5", "quit 502 build 5", "start 501 build 7", "kill staged build 5",
-                     "start 501 build 5", "start 502 build 5"]
-        try check(broken.events.all == tried, "each old app is tried once and nothing more: \(broken.events.all)")
+        try check(broken.events.all == order, "each old app is tried once and nothing more: \(broken.events.all)")
 
         let stuck = Hook()
         let fixed = try Fixture(users: [501], failStart: { _, build in build == "7" }, onStart: stuck)
@@ -321,7 +328,7 @@ private struct Fixture {
         stuck.set { _ = chmod(folder, 0o555) }
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
         let kept = try fixed.request(try fixed.archive())
-        try check(kept?.contains("did not start for user 501") == true, "the reply names the user: \(kept ?? "")")
+        try check(kept?.contains("build 7 did not start and") == true, "the reply names the build: \(kept ?? "")")
         try check(kept?.contains("the previous app could not be put back") == true, "the reply says so: \(kept ?? "")")
         try check(buildNumber(fixed.target) == "7", "a failed swap back keeps the new app")
         try check(fixed.events.all == ["quit 501 build 5", "start 501 build 7"], "not killed: \(fixed.events.all)")

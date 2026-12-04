@@ -135,11 +135,9 @@ package struct IFUpdateInstallation: Sendable {
             throw IFUpdateRefusal("the swap failed: \(error)")
         }
         IFUpdateLog.note("swapped")
-        for uid in users where !sessions.start(uid) {
-            IFUpdateLog.refuse("start failed for \(uid)")
-            throw rollBack(app, users: users, message: "build \(build) did not start for user \(uid)")
+        guard restart(users) || users.isEmpty else {
+            throw rollBack(app, users: users, message: "build \(build) did not start")
         }
-        IFUpdateLog.note("started")
     }
 
     private func rollBack(_ app: String, users: [uid_t], message: String) -> IFUpdateRefusal {
@@ -155,10 +153,15 @@ package struct IFUpdateInstallation: Sendable {
         return IFUpdateRefusal("\(message); the previous app is back")
     }
 
-    private func restart(_ users: [uid_t]) {
+    @discardableResult
+    private func restart(_ users: [uid_t]) -> Bool {
+        var started = false
         for uid in users {
-            if sessions.start(uid) { IFUpdateLog.note("started for \(uid)") }
-            else { IFUpdateLog.refuse("start failed for \(uid)") }
+            if sessions.start(uid) {
+                IFUpdateLog.note("started for \(uid)")
+                started = true
+            } else { IFUpdateLog.refuse("start failed for \(uid)") }
         }
+        return started
     }
 }

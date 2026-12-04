@@ -15,8 +15,7 @@ func refuse(_ message: String) -> Never {
         try await processes.stop(try processes.installedPIDs(at: target), at: target)
     } else {
         try await processes.stopStale(at: target)
-        let pid = try await processes.launchAndVerify(at: target, excluding: [])
-        try await processes.verifyStarted(pid)
+        try await processes.startAndVerify(at: target)
     }
 }
 
