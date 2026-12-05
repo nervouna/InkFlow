@@ -15,6 +15,10 @@ done
 memory_uses=$(grep -nE 'Memory\(' schemas/lua/*.lua | grep -v '^schemas/lua/inkflow_channel.lua:' \
   | grep -vF 'env.memory = Memory(' || true)
 [[ -z "$memory_uses" ]] || boundary_fail "open a short-lived Memory through channel.with_memory: $memory_uses"
+recorder_io=$(grep -nE 'import SQLite3|sqlite3_|JSONEncoder|JSONSerialization|FileManager' \
+  Core/Sources/InkFlowRime/QualityRecorder.swift || true)
+[[ -z "$recorder_io" ]] || boundary_fail "QualityRecorder runs on the key-event path; do disk, JSON and SQLite work \
+in the quality worker: $recorder_io"
 units=$(sed -n '/^all_units=(/,/)$/p' macOS/scripts/test.sh | sed 's/^all_units=(//; s/)$//')
 manual=$(grep '^manual_harnesses=(' macOS/scripts/test.sh | sed 's/^manual_harnesses=(//; s/)$//')
 registered=" "
