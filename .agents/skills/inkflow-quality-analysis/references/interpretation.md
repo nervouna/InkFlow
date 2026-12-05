@@ -1,6 +1,6 @@
 # Interpreting recorded quality
 
-How to read `quality.py` results; commands and fields: [query contract](query-contract.md).
+How to read `quality.py` results; the script's SQL defines the fields.
 
 ## Units, filters and the calendar
 
@@ -67,7 +67,7 @@ Only visited pages and decision snapshots are retained; unseen candidates are no
 Tentative segments become committed only through verified final paths. Undo can
 mark a decision reverted; ambiguous edits and interruptions remain explicit.
 
-The event path only submits bounded in-memory envelopes ([writer limits](../../../../Core/Docs/quality-recording.md#storage-and-privacy)).
+The event path only submits bounded in-memory envelopes.
 An abrupt exit loses the asynchronous tail, and drops cannot be attributed to filters.
 
 Recorder counters cover every run in the DB and ignore filters; they are coverage context, not a drop denominator.

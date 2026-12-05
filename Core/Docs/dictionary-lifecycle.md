@@ -39,7 +39,7 @@ error retains the standalone `NSError` contract. Production supplied caches skip
 Journal updates at the switch are compact.
 
 Diagnostic errors carry a Chinese stage summary and bounded technical fields and reach an injected sink and the
-unified log (see [DEBUGGING.md](../../macOS/DEBUGGING.md#logs-and-diagnostic-archives)). The journal, manifest and
+unified log. The journal, manifest and
 observations never contain error payloads.
 
 ## Store and recovery

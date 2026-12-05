@@ -1,8 +1,5 @@
 # macOS application contracts
 
-See the [debugging index](../DEBUGGING.md) for symptoms and reproduction commands and the
-[test harness notes](TestHarnessContracts.md) for fixture design.
-
 ## InputMethodKit and presentation
 
 `InputController` implements synchronous legacy callbacks on the main thread. The superclass prevents
@@ -15,7 +12,7 @@ recent panel and reaches the owner through a weak association because the panel 
 
 Swift always sets the public panel attributes. The guarded Objective-C binding
 uses the protected SDK reference to adjust vertical width after direction and font changes, which
-rebuild native traits. See [native candidate layout](../DEBUGGING.md#vertical-candidate-panel-minimum-width).
+rebuild native traits.
 
 `InputControllerCore` lets AI consume only plain Tab. Presentation follows the offline state
 transition. Mirror the engine's applied settings, which can lag the requested settings until the
@@ -51,8 +48,7 @@ without covering candidates or skip presentation. Include the text field inset i
 
 `AIChatCompletions` shares a process-lifetime ephemeral session across controllers, with each task
 independently cancellable. HTTPS is required away from the loopback host and redirects are refused.
-On the local Ollama endpoint, Qwen 3 and 3.5 use the
-[thinking override](../DEBUGGING.md#ai-local-ollama-qwen-reports-an-incomplete-suggestion-github-4).
+On the local Ollama endpoint, Qwen 3 and 3.5 use the thinking override (GitHub #4).
 `AISettings` suppresses Keychain UI at startup and publishes updated settings only after the
 credential write succeeds. Diagnostics emit allowlisted names and scalar metadata, never document
 text, provider bodies, configuration or arbitrary errors. Notice-level events remain available
@@ -122,9 +118,7 @@ Repeated presentation reuses the same menu items. The background input method ha
 closing, minimizing, hiding and field editing in the app.
 
 AppKit owns the window constraints across SwiftUI pages. Shortcut capture uses the native button
-under the accessibility proxy and receives events only while the button is first responder. The
-[debugging index](../DEBUGGING.md#settings-disappears-after-first-microphone-authorization-github-3) covers
-regular activation for permission prompts.
+under the accessibility proxy and receives events only while the button is first responder. Permission prompts need regular activation (GitHub #3).
 The About view uses the version and build to locate the corresponding source archive attached
 to the release.
 

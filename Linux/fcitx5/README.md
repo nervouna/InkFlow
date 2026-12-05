@@ -31,7 +31,7 @@ The addon links the crate's `staticlib` (which bundles the C++ bridge) and the p
 
 ## Continuous integration
 
-CI builds and links the addon and runs CTest; see [macOS testing](../../macOS/TESTING.md#continuous-integration). CTest runs only the pure bridge helpers, so installed-addon behavior, real application input, focus, personal-data migration, upgrade and rollback need the installed-addon tests below and target-device validation. Steam Deck/KDE Plasma validation remains deferred.
+CI builds and links the addon and runs CTest. CTest runs only the pure bridge helpers, so installed-addon behavior, real application input, focus, personal-data migration, upgrade and rollback need the installed-addon tests below and target-device validation. Steam Deck/KDE Plasma validation remains deferred.
 
 ## User-local installation and installed-addon test
 

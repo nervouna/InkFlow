@@ -21,7 +21,7 @@ Select **InkFlow Pinyin** in Fcitx5. Installing preserves your other input metho
 
 ## Build a local package
 
-Use a committed checkout and the [native build requirements](../Core/Portable/README.md#build-and-test), plus the Fcitx5 development files (`fcitx5` on Arch, `libfcitx5core-dev` on Ubuntu). `python3`, `ldd`, `pgrep` and an existing Fcitx5 installation are required on the installation target.
+Use a committed checkout and the native build requirements (the pinned Rust toolchain, a C/C++17 compiler, Python 3, CMake 3.31, Ninja, curl and tar), plus the Fcitx5 development files (`fcitx5` on Arch, `libfcitx5core-dev` on Ubuntu). `python3`, `ldd`, `pgrep` and an existing Fcitx5 installation are required on the installation target.
 
 ```sh
 bash Linux/scripts/package.sh

@@ -23,4 +23,4 @@ an installed-app replacement even when the helper exits before confirming succes
 
 The package also registers a root update helper that swaps the app the same way; see [the update helper](UpdateHelper.md).
 
-See [the packaging workflow](../DEVELOPMENT.md#building-the-installer-package) for the shell entry points.
+The shell entry points are `macOS/scripts/install.sh` and `macOS/scripts/build-pkg.sh`.

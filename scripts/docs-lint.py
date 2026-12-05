@@ -35,13 +35,6 @@ DESCRIPTION_MAX = 300
 ENTRY_MAX_LINES = 150
 ENTRY_BUDGETS = {
     ".github/pull_request_template.md": 19,
-    "Core/Portable/README.md": 70,
-    "docs/architecture.md": 80,
-    "docs/input-quality-metrics.md": 261,
-    "docs/portable-core-migration.md": 89,
-    "macOS/DEBUGGING.md": 103,
-    "macOS/DEVELOPMENT.md": 73,
-    "macOS/TESTING.md": 44,
 }
 VERSION = re.compile(r"\b(?:ABI version\s+\d|schema v\d)", re.I)
 C_HEADER = "Core/Portable/include/inkflow_rime.h"

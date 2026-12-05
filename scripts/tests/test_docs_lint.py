@@ -232,18 +232,17 @@ class BudgetTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(checks(lint(files)), ["budgets"])
 
-    def test_measured_budget_freezes_a_large_entry_document(self):
-        path = "docs/input-quality-metrics.md"
+    def test_measured_budget_freezes_an_entry_document(self):
+        path = ".github/pull_request_template.md"
         limit = MODULE["ENTRY_BUDGETS"][path]
-        self.assertGreater(limit, 150)
-        agents = "[a](docs/input-quality-metrics.md)\n"
+        agents = "[a](.github/pull_request_template.md)\n"
         self.assertEqual(lint({"AGENTS.md": agents, path: lines(limit)}), [])
         self.assertEqual(checks(lint({"AGENTS.md": agents, path: lines(limit + 1)})), ["budgets"])
 
-    def test_entry_budgets_follow_the_measured_rule(self):
+    def test_entry_budgets_stay_under_the_entry_limit(self):
         for path, limit in MODULE["ENTRY_BUDGETS"].items():
             with self.subTest(path=path):
-                self.assertTrue(limit <= 150 or path == "docs/input-quality-metrics.md")
+                self.assertLessEqual(limit, MODULE["ENTRY_MAX_LINES"])
 
 
 class VersionTests(unittest.TestCase):

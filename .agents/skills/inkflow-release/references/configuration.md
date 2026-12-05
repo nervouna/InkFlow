@@ -14,7 +14,7 @@ The helpers read `.release.local.plist` at the current checkout's repository roo
 | `INKFLOW_NOTARY_KEY_FILE`, `INKFLOW_NOTARY_KEY_ID` | `.p8` path and Key ID (`api-key` mode) |
 | `INKFLOW_NOTARY_KEY_TYPE`, `INKFLOW_NOTARY_ISSUER` | `team` (default, needs the issuer) or `individual` (no issuer) |
 
-For first-time setup, verify the local path is ignored and untracked, use the [profile template](../assets/release.example.plist) or [API-key template](../assets/release-api-key.example.plist), and replace placeholders with verified references; preserve unrelated existing configuration. The `--sign` hashes and the common name that `productbuild` needs are explained in the [installer package guide](../../../../macOS/DEVELOPMENT.md#building-the-installer-package).
+For first-time setup, verify the local path is ignored and untracked, use the [profile template](../assets/release.example.plist) or [API-key template](../assets/release-api-key.example.plist), and replace placeholders with verified references; preserve unrelated existing configuration.
 
 For unattended notarization, set `INKFLOW_NOTARY_AUTH` to `api-key`, `INKFLOW_NOTARY_KEY_FILE` to an existing owner-readable-only `.p8` file, and `INKFLOW_NOTARY_KEY_ID` to its Key ID. `INKFLOW_NOTARY_KEY_TYPE` defaults to `team`, which requires `INKFLOW_NOTARY_ISSUER`; set it to `individual` and omit the issuer for an Individual Key. Relative key paths resolve beside the configuration file. Store only the path and identifiers in the plist, never the private key bytes. Before storing any key inside a repository, require it to be ignored and untracked. Do not export a key from the existing Keychain or create credentials automatically.
 

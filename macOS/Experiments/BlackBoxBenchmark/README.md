@@ -1,6 +1,6 @@
 # Black-box input method benchmark
 
-Types the [quality corpus](../../../Core/Fixtures/QualityBaseline/corpus.json) through any other enabled input method into a plain text view and scores what the view reads back, so InkFlow and other input methods are compared on the same corpus, policy and state ([design, section 7](../../../docs/input-quality-metrics.md)). It runs outside the app, adds nothing to the key-event path, changes no ranking and reads no quality records.
+Types the [quality corpus](../../../Core/Fixtures/QualityBaseline/corpus.json) through any other enabled input method into a plain text view and scores what the view reads back, so InkFlow and other input methods are compared on the same corpus, policy and state. It runs outside the app, adds nothing to the key-event path, changes no ranking and reads no quality records.
 
 ## Run
 

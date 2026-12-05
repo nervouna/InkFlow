@@ -5,7 +5,9 @@ Solo project. Keep changes small and direct; prefer deleting code over adding gu
 Goals that decide trade-offs, toward the fastest and most intelligent IME:
 
 - No regressions in cold-start time, key-press latency or text-rendering latency.
-- Ranking: the [first-choice target and ship rule](docs/input-quality-metrics.md#the-first-choice-target).
+- Ranking: 28-day Chinese top-1 at least 95.5% (Wilson lower bound 95.0%), top-3 at least 99%, paged selections at
+  most 0.4%, and per selected length 1 char 93%, 2 chars 96.5%, 3+ chars 99%; 97% is the long-term goal. A ranking
+  change ships when paired replay gives fixed - broken > 0 with McNemar p < 0.05.
 - Offline Rime typing works without AI, downloads and telemetry. Network, disk and SQLite work stays off the
   key-event path.
 - Try existing Rime capabilities and configuration first for dictionary, learning and ranking changes.
@@ -16,10 +18,9 @@ Goals that decide trade-offs, toward the fastest and most intelligent IME:
 
 - Run `bash scripts/check.sh` before committing: the comment, style and documentation lints CI runs.
 - Leave untouched code formatting as it is.
-- Shared core: [portable runtime guide](Core/Portable/README.md); new platforms:
-  [migration design](docs/portable-core-migration.md); module ownership: [architecture map](docs/architecture.md).
-- macOS: [build](macOS/DEVELOPMENT.md#build-and-try-the-development-version),
-  [tests](macOS/TESTING.md#which-tests-to-run), [known failures](macOS/DEBUGGING.md).
+- Shared core: `bash Core/Portable/test.sh`; Swift core: `bash Core/scripts/test.sh`.
+- macOS: `bash macOS/scripts/build.sh` stages `build/InkFlow.app`; `bash macOS/scripts/test.sh --help` lists the
+  test units.
 
 ## Verify
 
