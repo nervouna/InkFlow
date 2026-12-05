@@ -9,6 +9,8 @@
 - **Technical English**: 117 spellings from rime-ice `en_ext` plus 18 InkFlow-maintained ones; sources and attribution in [`technology-english-NOTICE.txt`](Licenses/technology-english-NOTICE.txt).
 - **ESDB** (formerly SCOWL) `rel-2026.02.25`, the `en_US-large` and `en_GB-large` Hunspell dictionaries (word list size 70; main copyright and permission notice only, `Licenses/esdb.txt`): the spellings and their capitalization. Only `macOS/scripts/snapshot-english-frequency.py` reads the two zips, downloaded into the ignored `build/esdb` and pinned by SHA-256; builds read the committed snapshot. The filtered English and mixed dictionaries ship in `Resources/Rime`.
 - **wordfreq 3.1.1**: the checked-in `Core/Data/english-wordfreq.tsv` snapshot of the ESDB spellings (CC BY-SA 4.0).
+- **Rime schema**: `schemas/inkflow_pinyin.schema.yaml` is adapted and modified by InkFlow from rime/rime-pinyin-simp
+  (Apache-2.0, `Licenses/pinyin-simp.txt`).
 - **rime-ice emoji data** (`opencc/emoji.txt` at the pinned rime-ice revision, GPL-3.0): the only fetched emoji table; `schemas/opencc/inkflow_emoji.json` uses it alone.
 - **OpenCC 1.4.2** s2t data from the revision the source lock builds (Apache-2.0); it is ahead of librime 1.17.0's 1.1.9 submodule for the out-of-bounds read fixes of GHSA-7fqq-q52p-2jjg. Unmodified `STPhrases.txt` and `STCharacters.txt` from that revision are vendored under `schemas/opencc`; `inkflow_s2t.json` uses text dictionaries instead of compiled ocd2.
 - `schemas/inkflow_pinyin.schema.yaml` adapts the upstream schema to one full-pinyin mode without stroke reverse lookup or symbol presets. The translator keeps the logical name `pinyin_simp`.
