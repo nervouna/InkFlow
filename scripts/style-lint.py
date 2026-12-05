@@ -114,7 +114,8 @@ def assertions(path, source):
             continue
         if not guarded(statement):
             kind = "[[ … ]]" if node.type == "test_command" else "! cmd"
-            yield statement.start_point.row + 1, f"bare {kind} assertion must end in `|| fail`."
+            yield statement.start_point.row + 1, (f"bare {kind} assertion must end in `|| fail`: macOS Bash 3.2 "
+                                                   "continues past a bare failed test under set -e.")
 
 
 def violations(path, source):
@@ -155,7 +156,7 @@ def lint(base, paths):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Enforce the AGENTS.md code style on added and edited lines.")
+    parser = argparse.ArgumentParser(description="Enforce the code style on added and edited lines.")
     parser.add_argument("--base", help="Check only the lines changed since this Git revision.")
     options = parser.parse_args()
     paths = [path for path in files() if language(path) in LANGUAGES and not path.is_symlink() and path.is_file()]

@@ -38,32 +38,10 @@ and [application contracts](../macOS/Docs/ApplicationContracts.md) describe each
 
 ## Enforced rules
 
-`Core/scripts/check-boundaries.sh` runs in CI and fails on:
-
-- A Core Swift target that imports a platform UI framework, depends on a package outside Core, uses `@testable`,
-  `@_spi` or `Process`.
-- Drift between a target declared in both the root and the Core manifest.
-- A root-manifest target under `Core/` that `Core/Package.swift` does not declare. Core tests and tools are
-  defined once, in the Core manifest; the root re-declares only the libraries the app links.
-- A root-manifest target with a `sources` or `exclude` list. Each target is its directory,
-  so a new file cannot silently compile into no target.
-- `import InkFlowPortable` outside `InkFlowRime` and the ABI smoke test. Swift reaches the Rust core through the
-  `IFEngine`, `IFPortableResources` and `IFPortablePersonalData` facades.
-- `#if SWIFT_PACKAGE` in any Swift source. Everything builds through SwiftPM.
-- A file bundled from `schemas/` that `macOS/Quality/ranking-resources.txt` does not list, so the
-  `rankingResourcesSHA256` fingerprint covers every bundled schema, Lua and OpenCC file.
-- A `Memory(` in `schemas/lua/` outside `inkflow_channel.lua` other than `env.memory = Memory(`. Short-lived
-  memories go through `channel.with_memory`, which disconnects them under `pcall`.
-- A `macOS/scripts/test-*.sh` that no `test.sh` unit reaches and `manual_harnesses` in `test.sh` does not list.
-
-- `scripts/docs-lint.py` fails on a broken link, anchor, path, command, flag or test unit, wrong skill front matter,
-  an orphan doc, a hard-coded ABI or schema version, an unknown `ifr_*` or `IF…` symbol, and a doc over its line
-  budget. An entry budget is its doc's size when set: lower it when the doc shrinks; raising it needs the owner.
-- `scripts/style-lint.py` fails on added or edited lines over 120 columns, with more than one statement, or, in shell
-  tests, with an assertion outside the forms in [TESTING.md](../macOS/TESTING.md#shell-test-assertions).
-- `RUSTFLAGS="-D warnings"` in both `Core/Portable` test scripts turns Rust warnings into errors.
-- `scripts/pr-body-check.sh` fails a pull request whose body has no `Fixes #N`, `Closes #N` or `Refs #N`.
-- `scripts/comment-lint.py` rejects new code comments ([comment cleanup](comment-cleanup.md)).
+CI runs `Core/scripts/check-boundaries.sh` (shared-core boundaries, manifest parity, bundled-resource fingerprint
+coverage, test registration), `scripts/check.sh` (comment, style and documentation lints on changed lines) and
+`scripts/pr-body-check.sh`. Each failure names its rule. Raising a doc's entry budget in `scripts/docs-lint.py`
+needs the owner.
 
 ## Single sources of truth
 
@@ -84,10 +62,6 @@ and [application contracts](../macOS/Docs/ApplicationContracts.md) describe each
 | Sandboxed worker launch | `IFSandboxedWorkerLauncher` |
 | Fcitx5 option to bit mapping | `kOptionBits` in `Linux/fcitx5/src/engine.cpp` |
 | Custom-phrase rules | `phrases.rs`; Swift calls it through `IFPhraseRules`, messages in `configurationMessage` |
-
-The remaining Core→macOS edges: `Core/scripts/test.sh` runs the macOS dictionary-generator and AI-learning
-scripts, `build-portable.sh` reads `macOS/Info.plist` for the deployment target, and `portable-notices.py`
-writes `macOS/Licenses`.
 
 ## Considered and rejected
 

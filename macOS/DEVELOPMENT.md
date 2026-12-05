@@ -1,13 +1,12 @@
 # macOS development
 
-The application, settings interface, registration tool, and test scenarios are written in Swift. Root SwiftPM products share the production modules and use Swift 6 language mode, warnings as errors, macOS 26, and arm64; shell entry points keep their existing interfaces and use the ignored `build/swiftpm` scratch directory. Use Xcode command-line tools with the macOS 26 SDK and Swift 6.2 or newer (for Swift's `isolated deinit`).
+Use Xcode command-line tools with the macOS 26 SDK and Swift 6.2 or newer (for Swift's `isolated deinit`).
 
 ## Workflows
 
 ### Build and try the development version
 
 Build on macOS outside the sandbox because `iconutil` needs host access.
-[macOS CI](../.github/workflows/macos.yml) runs the automated checks on GitHub-hosted macOS runners.
 
 ```sh
 bash macOS/scripts/build.sh
@@ -19,7 +18,7 @@ for the change and the [debugging index](DEBUGGING.md) for known failures.
 
 ### Install a development build
 
-Installing or activating requires explicit user approval. In the logged-in session outside the sandbox,
+In the logged-in session outside the sandbox,
 `install.sh` signs the staged app, atomically replaces `/Library/Input Methods/InkFlow.app` (`sudo`, so a password
 prompt, only for the staging folder, `root:wheel` ownership and the swap), registers it and verifies the new process.
 It preserves enabled input sources and, after the swap, removes a per-user copy. For a first install, add InkFlow in
@@ -48,12 +47,6 @@ bash macOS/scripts/build-pkg.sh build/InkFlow.app build/InkFlow.pkg
 
 The package is unsigned by default and needs no keychain. It also installs the root [update helper](Docs/UpdateHelper.md)'s LaunchDaemon. `build-pkg.sh APP OUT --sign APP_SHA1 INSTALLER_SHA1` signs the embedded `register-input-source` with the Developer ID Application certificate (hardened runtime, secure timestamp) before it is packaged, then signs the package with the Developer ID Installer certificate (`productbuild --sign --timestamp`). Both arguments are certificate SHA-1 hashes, as in `.release.local.plist`; `productbuild` itself takes a common name, so the script looks it up in the keychain. Release packaging passes the identities and notarizes the result.
 
-`--notes NOTES.md` generates the installer welcome page from the notes' `### 更新内容` bullets, under
-`X.Y.Z 更新内容`. The script fails if the file has no such bullets. Without `--notes`, the page shows only the
-version. Release packaging passes `build/public-release-notes.md`, so the notes are frozen into the package.
-
-`test-pkg.sh` (part of `test.sh workflow`) builds packages from a fixture app and checks the domain and logout request, the root-owned payload, the scripts and which user runs each step, the migration, the no-user case and the `--sign` wiring with stand-in tools; its fixture rules are in [test harness contracts](Docs/TestHarnessContracts.md#test-fixture-constraints).
-
 ### Build identity and package details
 
 Every build reserves a new build number in `build/build-number/last`, shared across worktrees. Keep that
@@ -74,10 +67,6 @@ code-signing usage. Identity verification exports public certificates for inspec
 
 The install and update lifecycle, including why the app path must stay present, is in the
 [input-source lifecycle contract](Docs/InputSourceLifecycle.md).
-
-### Publish a release
-
-Follow the [release skill](../.agents/skills/inkflow-release/SKILL.md).
 
 ## Source boundaries
 

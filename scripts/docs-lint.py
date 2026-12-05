@@ -36,13 +36,12 @@ ENTRY_MAX_LINES = 150
 ENTRY_BUDGETS = {
     ".github/pull_request_template.md": 19,
     "Core/Portable/README.md": 70,
-    "docs/architecture.md": 106,
-    "docs/comment-cleanup.md": 31,
+    "docs/architecture.md": 80,
     "docs/input-quality-metrics.md": 261,
     "docs/portable-core-migration.md": 89,
     "macOS/DEBUGGING.md": 103,
-    "macOS/DEVELOPMENT.md": 84,
-    "macOS/TESTING.md": 58,
+    "macOS/DEVELOPMENT.md": 73,
+    "macOS/TESTING.md": 44,
 }
 VERSION = re.compile(r"\b(?:ABI version\s+\d|schema v\d)", re.I)
 C_HEADER = "Core/Portable/include/inkflow_rime.h"
@@ -315,15 +314,17 @@ def check_budgets(repo):
     for path in sorted(repo.files):
         if SKILL.match(path) and lines(path) > SKILL_MAX_LINES:
             repo.report(path, 1, "budgets", f"{lines(path)} lines, over {SKILL_MAX_LINES}")
-    if "AGENTS.md" not in repo.files:
-        return
-    entries = {resolved for _, _, resolved, _ in link_targets("AGENTS.md", repo.read("AGENTS.md"))}
+    entries = set(ENTRY_BUDGETS)
+    if "AGENTS.md" in repo.files:
+        entries |= {resolved for _, _, resolved, _ in link_targets("AGENTS.md", repo.read("AGENTS.md"))}
     for path in sorted(entries & repo.files):
         if not is_linted_markdown(path) or path == "AGENTS.md" or SKILL.match(path):
             continue
         budget = ENTRY_BUDGETS.get(path, ENTRY_MAX_LINES)
         if lines(path) > budget:
             repo.report(path, 1, "budgets", f"{lines(path)} lines, over the entry budget of {budget}")
+        elif path in ENTRY_BUDGETS and lines(path) < budget:
+            repo.report(path, 1, "budgets", f"{lines(path)} lines: lower its entry budget from {budget} to match")
 
 
 def check_versions(repo, path, text):

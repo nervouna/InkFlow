@@ -9,7 +9,8 @@ boundary_fail() {
 }
 manifest=macOS/Quality/ranking-resources.txt
 for bundled in schemas/*.yaml schemas/lua/*.lua schemas/opencc/*; do
-  grep -qxF "Rime/${bundled#schemas/}" "$manifest" || boundary_fail "$bundled is bundled but missing from $manifest"
+  grep -qxF "Rime/${bundled#schemas/}" "$manifest" \
+    || boundary_fail "$bundled is bundled but missing from $manifest, so rankingResourcesSHA256 misses it"
 done
 memory_uses=$(grep -nE 'Memory\(' schemas/lua/*.lua | grep -v '^schemas/lua/inkflow_channel.lua:' \
   | grep -vF 'env.memory = Memory(' || true)
@@ -58,9 +59,9 @@ assert not core['dependencies'], 'Standalone core must not resolve platform pack
 outer_targets = {item['name']: item for item in outer['targets']} if outer else {}
 core_targets = {item['name']: item for item in core['targets']}
 required = {'InkFlowDomain', 'InkFlowRime'}
-assert required <= core_targets.keys()
+assert required <= core_targets.keys(), f'Core/Package.swift must declare {required}'
 if outer:
-    assert required <= outer_targets.keys()
+    assert required <= outer_targets.keys(), f'Package.swift must re-declare {required}'
 for name in outer_targets.keys() & core_targets.keys():
     a, b = outer_targets[name], core_targets[name]
     for field in ['dependencies', 'settings', 'publicHeadersPath', 'type', 'packageAccess', 'resources', 'sources', 'exclude']:
@@ -74,22 +75,25 @@ for target in core_targets.values():
         assert name in core_targets, f"{target['name']}: external/platform dependency {name}"
 for path in (root / 'Core').rglob('*.swift'):
     text = path.read_text()
-    assert not re.search(r'\bimport\s+(AppKit|SwiftUI|InputMethodKit|UIKit|Carbon|Sparkle)\b', text), path
+    assert not re.search(r'\bimport\s+(AppKit|SwiftUI|InputMethodKit|UIKit|Carbon|Sparkle)\b', text), \
+        f'{path}: Core must not import a platform UI framework'
     if 'Sources' in path.parts:
-        assert '@testable' not in text and '@_spi' not in text, path
-        assert not re.search(r'\bProcess\s*\(', text), path
+        assert '@testable' not in text and '@_spi' not in text, f'{path}: Core sources use no @testable or @_spi'
+        assert not re.search(r'\bProcess\s*\(', text), f'{path}: Core sources launch no Process'
 for name, target in outer_targets.items():
     path = target.get('path', '')
     if path.startswith('Core/'):
         assert name in core_targets, f'{name}: declare Core targets in Core/Package.swift'
     else:
-        assert not target.get('sources') and not target.get('exclude'), f'{name}: list no sources; use a directory'
+        assert not target.get('sources') and not target.get('exclude'), \
+            f'{name}: list no sources or exclude; each target is its directory'
 portable = {('Core', 'Sources', 'InkFlowRime'), ('Core', 'Tests', 'PortableABITests')}
 for path in [*(root / 'Core').rglob('*.swift'), *(root / 'macOS').rglob('*.swift')]:
     text = path.read_text()
-    assert '#if SWIFT_PACKAGE' not in text, path
+    assert '#if SWIFT_PACKAGE' not in text, f'{path}: no #if SWIFT_PACKAGE; everything builds through SwiftPM'
     relative = path.relative_to(root).parts
     if re.search(r'^import\s+InkFlowPortable\b', text, re.M):
-        assert relative[:3] in portable, f'{path}: reach the portable core through InkFlowRime'
+        assert relative[:3] in portable, \
+            f'{path}: reach the portable core through IFEngine, IFPortableResources or IFPortablePersonalData'
 print('PASS shared boundary: independent dependency graph, no platform UI imports or access bypass' + ('; root/core source and settings parity' if outer else ''))
 PY
