@@ -89,6 +89,6 @@ ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release �
 
 ## 开发
 
-- macOS 的构建、试用与发布见 [macOS 开发说明](macOS/DEVELOPMENT.md#workflows)，已知问题见[故障排查](macOS/DEBUGGING.md)。
+- macOS：`bash macOS/scripts/build.sh` 构建开发版，`bash macOS/scripts/install.sh --developer-id` 安装；安装与更新流程见[输入源生命周期](macOS/Docs/InputSourceLifecycle.md)，构建标识见[构建元数据](macOS/Docs/BuildMetadata.md)，发布见 [inkflow-release](.agents/skills/inkflow-release/SKILL.md)。
 - Linux 前端见 [Fcitx5 适配器](Linux/fcitx5/README.md)。
-- 共享逻辑从[共享核心](Core/README.md)进入，仓库约定见 [AGENTS.md](AGENTS.md)。
+- 共享词库的准备见[共享词库准备](docs/shared-dictionary-preparation.md)，与其他输入法的对比见[黑盒基准](macOS/Experiments/BlackBoxBenchmark/README.md)，仓库约定见 [AGENTS.md](AGENTS.md)。

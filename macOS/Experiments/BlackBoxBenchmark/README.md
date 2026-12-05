@@ -1,6 +1,6 @@
 # Black-box input method benchmark
 
-Types the [quality corpus](../../../Core/Fixtures/QualityBaseline/corpus.json) through any other enabled input method into a plain text view and scores what the view reads back, so InkFlow and other input methods are compared on the same corpus, policy and state ([design, section 7](../../../docs/input-quality-metrics.md)). It runs outside the app, adds nothing to the key-event path, changes no ranking and reads no quality records.
+Types the [quality corpus](../../../Core/Fixtures/QualityBaseline/corpus.json) through any other enabled input method into a plain text view and scores what the view reads back, so InkFlow and other input methods are compared on the same corpus, policy and state. It runs outside the app, adds nothing to the key-event path, changes no ranking and reads no quality records.
 
 ## Run
 
@@ -8,22 +8,19 @@ From a logged-in GUI session, outside the sandbox, from the repository root:
 
 1. Enable the input method by hand in System Settings > Keyboard > Text Input > Input Sources. The driver never enables, disables or registers an input source.
 2. Reset its profile (learned words, user dictionary) and switch off its cloud features with the vendor's own steps. The driver cannot do either; it records only the flags you declare.
-3. `bash macOS/scripts/probe-blackbox-benchmark.sh --list` prints the current input source first, then every installed source with its ID, bundle, enabled and select-capable flags. It switches nothing.
-4. `bash macOS/scripts/probe-blackbox-benchmark.sh --input-source <ID> --fresh-profile yes|no --cloud off|on|unknown`. Optional: `--corpus PATH`, `--output PATH`, `--settle-ms 400`, `--timeout-ms 3000`.
+3. `bash macOS/scripts/probe-blackbox-benchmark.sh --list` prints every installed source with its ID.
+4. `bash macOS/scripts/probe-blackbox-benchmark.sh --input-source <ID> --fresh-profile yes|no --cloud off|on|unknown`.
 
-The script builds `build/BlackBoxBenchmark.app` with `xcrun swiftc` and keeps every output under `build/blackbox-benchmark/`.
-
-One window holds one text view with every automatic substitution, correction, completion and spell check off. The driver selects the requested source, then for each sample empties the view, posts one key event per ASCII byte (US virtual key code, Shift for uppercase) and one Space through `NSApp.sendEvent`, all inside its own process: no Accessibility grant, no CGEvent, nothing leaves the process. It reads the view once the text has not changed for `settleMs` and holds no marked text, or at `timeoutMs`: then it sends Escape, reads what remains and flags the row `uncommitted`.
+The driver posts one key event per ASCII byte and one Space through `NSApp.sendEvent`, all inside its own process: no Accessibility grant, no CGEvent, nothing leaves the process.
 
 Refusals, each before any input source is switched: an unknown source, a source that is not enabled or not select-capable (enable it by hand), and bundle `io.damao.inputmethod.inkflow` always, because the installed InkFlow would learn every sample into the live user dictionary and write synthetic decisions into `quality.sqlite3`; the white-box runner is InkFlow's number. The driver never reads or writes `quality.sqlite3`, a Rime user directory or InkFlow preferences.
 
-The input source that was current at the start is selected again on every exit: normal, refusal, error, SIGINT and SIGTERM. A crash or SIGKILL cannot restore it; pick your keyboard from the menu bar then.
+The input source that was current at the start is selected again on every exit. A crash or SIGKILL cannot restore it; pick your keyboard from the menu bar then.
 
 ## Metrics
 
 One sample is one composition: the full code, one Space, read back; the truth is the corpus target (T4).
 The Han scalar ranges match the portable replay scorer in `Core/Portable/src/ranking.rs`.
-The report stores unavailable E-kspc as JSON null.
 
 | Metric | Black box | Definition here |
 | --- | --- | --- |
@@ -35,15 +32,13 @@ The report stores unavailable E-kspc as JSON null.
 
 Read-back rule: exactly one trailing U+0020 is stripped from the read-back before `hit`, `charAccuracy` and `hanCount` are computed, and the row records `trailingSpace`. An input method that passes uppercase or non-pinyin letters through and inserts a literal Space (`API` reads back as `API `) is therefore not a miss by policy artifact. The driver and `--score` apply the same rule.
 
-With 24 samples every bucket is under the 200-unit minimum of section 8, so reports show intervals and no verdict.
-
 ## Report and provenance
 
-The report (`formatVersion: 1`) names the input source, bundle and version, the date, the system, the corpus path and SHA-256, the SHA-256 of `main.swift`, the policy, the declared state (`freshProfile`, `cloud`), the event path (`nsapp`), `settleMs`, `timeoutMs`, one row per sample (`id`, `category`, `input`, `target`, `committed` as read, `trailingSpace`, `keys`, `hit`, `charAccuracy`, `hanCount`, `uncommitted`, `elapsedMs`) and the aggregates. A result without provenance is not a benchmark. Numbers compare only when corpus hash, policy and state match, and benchmark counts are never pooled with field or replay counts.
+A result without provenance is not a benchmark. Numbers compare only when corpus hash, policy and state match, and benchmark counts are never pooled with field or replay counts.
 
 ## Score
 
-`--score REPORT` recomputes the aggregates of a driver report (the table that a run prints) from `input`, `target` and `committed`. `--score Core/Fixtures/QualityBaseline/baseline.json` scores InkFlow's white-box run on the same four metrics, from `sample.input`, `sample.target` and `initial.first` (the shown-first, no Space typed, so `trailingSpace` is `false` throughout). The search variant (R-mrr and E-page from `targetRank` and `pagingOperations`) stays the baseline runner's own output.
+`--score Core/Fixtures/QualityBaseline/baseline.json` scores InkFlow's white-box run on the same four metrics. The search variant (R-mrr and E-page from `targetRank` and `pagingOperations`) stays the baseline runner's own output.
 
 The baseline's numbers move with ranking changes, so none are recorded here: run the command above for the current ones.
 

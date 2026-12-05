@@ -204,13 +204,16 @@ def lint(base, paths):
             if previous[comment.text]:
                 previous[comment.text] -= 1
             else:
-                print(f"{path}:{comment.line}: new code comment. Move decisions to project docs.")
+                print(f"{path}:{comment.line}: new code comment. Move decisions to the closest project doc and track "
+                      "shortcuts in GitHub issues.")
                 errors += 1
     return bool(errors)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Reject code comments, with optional allowance for existing ones.")
+    parser = argparse.ArgumentParser(description="Reject code comments, with optional allowance for existing ones. "
+                                     "Comments are neither compiled nor tested, so they drift; names, types, "
+                                     "small functions and tests state behavior.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--base", help="Allow the comments already present in this Git revision.")
     mode.add_argument("--inventory", action="store_true", help="Print the current comment inventory and LOC as JSON.")

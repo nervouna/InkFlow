@@ -82,18 +82,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Install comment lint parsers
-        run: |
-          python3 -m venv "$RUNNER_TEMP/comment-lint"
-          "$RUNNER_TEMP/comment-lint/bin/python" -m pip install -r scripts/comment-lint-requirements.txt
-      - name: Reject new code comments
+      - name: Lint comments, style and documentation on changed lines
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: '"$RUNNER_TEMP/comment-lint/bin/python" -B scripts/comment-lint.py --base "$BASE"'
+        run: bash scripts/check.sh "$BASE"
       - name: Test comment lint
-        run: '"$RUNNER_TEMP/comment-lint/bin/python" -B scripts/tests/test_comment_lint.py'
-      - name: Lint documentation references
-        run: python3 -B scripts/docs-lint.py
+        run: 'build/comment-lint/bin/python -B scripts/tests/test_comment_lint.py'
       - name: Test documentation lint
         run: python3 -B scripts/tests/test_docs_lint.py
       - name: Test Linux installer and frontend helpers
@@ -101,12 +95,8 @@ jobs:
           python3 -B Linux/scripts/test_install.py
           python3 -B Linux/scripts/test_quality.py
           bash Linux/fcitx5/test.sh
-      - name: Enforce code style on changed lines
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: '"$RUNNER_TEMP/comment-lint/bin/python" -B scripts/style-lint.py --base "$BASE"'
       - name: Test style lint
-        run: '"$RUNNER_TEMP/comment-lint/bin/python" -B scripts/tests/test_style_lint.py'
+        run: 'build/comment-lint/bin/python -B scripts/tests/test_style_lint.py'
       - name: Test PR body check
         run: bash scripts/tests/test_pr_body_check.sh
       - name: Require an issue reference in the PR body

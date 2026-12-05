@@ -11,9 +11,10 @@ requirements.
 
 Third-party license texts and attribution notices are in macOS/Licenses/;
 individual source files may contain additional notices. Source provenance
-and modifications are described in macOS/DEPENDENCIES.md and the associated
-data documentation. Packaged builds also include the locked Rust dictionary
-crate notices and Rust standard-library notices under Resources/Licenses/Rust/;
+and modifications are described in macOS/DEPENDENCIES.md, the notices in
+macOS/Licenses/ and the headers of the checked-in data files. Packaged builds
+also include the locked Rust dictionary crate notices and Rust standard-library
+notices under Resources/Licenses/Rust/;
 Core/scripts/dictionary-notices.py collects them from the verified build inputs.
 
 The dictionaries compiled into the app derive from GPL-3.0, LGPL-3.0,
