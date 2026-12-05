@@ -5,8 +5,7 @@ description: Review InkFlow's recorded input quality with calendar trends, versi
 
 # InkFlow Quality Analysis
 
-Run [quality.py](scripts/quality.py) with `python3` from the repository root or use its absolute path.
-It uses the standard library and defaults to `~/Library/Application Support/InkFlow/quality.sqlite3`.
+Run [quality.py](scripts/quality.py) with `python3`; each command has `--help`.
 It reads macOS records only. Linux has its own reporter, `Linux/scripts/quality.py`, whose aggregate export this script rejects:
 see the [Linux README](../../../Linux/README.md#local-chinese-selection-quality).
 
@@ -20,10 +19,10 @@ charts=$(mktemp -d)
 python3 "$query" trend --days 7 --chart "$charts"/inkflow-quality-7d.svg --format json
 ```
 
-Present the SVG and daily, 7-day rolling and 28-day rolling Top1 and Top3 selection rates. Use the task's
-temporary directory for charts unless the user requests a durable artifact. Report the time scope, valid and
-unknown evidence, the known-display-rank denominator shared by both rates, and version markers. Top3 covers
-display ranks 1–3. Report a bucket with fewer than 200 units using only its Wilson interval.
+Present the SVG and daily, 7-day and 28-day Top1 and Top3 rates with the time scope, valid and unknown evidence,
+the shared known-rank denominator and version markers; small buckets follow
+[section 8](../../../docs/input-quality-metrics.md#8-statistics-and-maintenance). Use the task's temporary
+directory for charts unless the user requests a durable artifact.
 
 Use calendar date as the primary axis and app versions as annotations. The routine series uses the applicable
 measurement fingerprint and never pools rates across fingerprints. Call it “统计口径” in user-facing reports.
@@ -38,7 +37,7 @@ The [metric scorecard](../../../docs/input-quality-metrics.md#scorecard) and
 | Check coverage or measurement identities | `summary`. See [units and filters](references/interpretation.md#units-filters-and-the-calendar). |
 | Investigate recurring alternatives to first-page Top1 | `ranking-issues`. Use `--min-count 1` for individual cases, then `inspect COMPOSITION_ID` with the returned IDs. Check compositions before calling a pair a ranking issue. |
 | Measure key intervals, last-edit waits or candidate visibility | `timing`. Read the [timing contract](references/query-contract.md#input-timing) first. |
-| Check how quickly learning takes effect and how long it lasts | `learning --days 28` on one device. Check `pair_coverage` before trusting rates. |
+| Check how quickly learning takes effect and how long it lasts | `learning --days 28`; check `pair_coverage` before trusting rates. |
 | Score an offline ranking change | `replay-cases --output FILE` writes typed text for the offline [replay scorer](../../../Core/Portable/replay.md#replay). Read the [file rules](../../../Core/Portable/replay.md#replay-files). Report `reverted_relabelled` and `reverted_excluded` beside the ship-rule result. |
 | Analyze one or more devices' exports | Use repeatable `--input` with a file or a folder of weekly exports. Add `--exports-only` to analyze those files alone, and always on the exporting Mac when reading its own weekly folder: with the local database the overlap is refused (exit 2). See [cross-device analysis](../../../macOS/QUALITY-EXPORT.md#analyze-on-another-computer). |
 

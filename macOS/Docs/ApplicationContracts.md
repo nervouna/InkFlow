@@ -51,8 +51,7 @@ without covering candidates or skip presentation. Include the text field inset i
 
 `AIChatCompletions` shares a process-lifetime ephemeral session across controllers, with each task
 independently cancellable. HTTPS is required away from the loopback host and redirects are refused.
-The settings validator rejects insecure HTTP before saving and defers missing or unparseable URLs to
-request validation. On the local Ollama endpoint, Qwen 3 and 3.5 use the
+On the local Ollama endpoint, Qwen 3 and 3.5 use the
 [thinking override](../DEBUGGING.md#ai-local-ollama-qwen-reports-an-incomplete-suggestion-github-4).
 `AISettings` suppresses Keychain UI at startup and publishes updated settings only after the
 credential write succeeds. Diagnostics emit allowlisted names and scalar metadata, never document
@@ -130,11 +129,8 @@ The About view uses the version and build to locate the corresponding source arc
 to the release.
 
 An input method rarely quits during normal use. `IFUpdateIdleInstaller` checks a waiting update's handler on a
-timer outside input processing. It waits for the quiet period since the last login-session keyboard, mouse or
-trackpad action. The CoreGraphics any-event selector uses the raw value `~0`. Installation requires no
-composition, pending delivery, voice session, personal-data transaction or open InkFlow window. The newest
-handler replaces the old one and runs once; a failed installation is not retried until the next check.
-The handler sends the downloaded archive to the [root update helper](UpdateHelper.md#app-side).
+timer outside input processing. The handler sends the downloaded archive to the
+[root update helper](UpdateHelper.md#app-side).
 
 ## Diagnostic events
 

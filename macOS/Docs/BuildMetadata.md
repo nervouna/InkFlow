@@ -1,9 +1,7 @@
 # Build metadata tools
 
 `QualityBuildMetadata` stamps actual working-tree source bytes and the resources copied into the
-bundle. Include the portable Rust engine, ranking implementation, native bridge, C ABI header and
-pinned dependencies. Record a missing tracked input as a distinct entry. Hash files in stable path
-order with their kind, length-framed path and length-framed contents, without file timestamps.
+bundle.
 
 The ranking source digest uses exact bytes of the audited sources from
 [`ranking-sources.txt`](../Quality/ranking-sources.txt). An edit to an audited comment changes the

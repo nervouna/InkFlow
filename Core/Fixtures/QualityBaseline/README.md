@@ -40,21 +40,9 @@ Learning uses normal Rime candidate selection and its existing user dictionary. 
 
 ## Measurements and traceability
 
-Every observation (`initial`, each `training` entry, `learned`, `retained`) records:
-
-- `first` and `topThree`: the displayed first page before selection;
-- `targetRank`: one-based position across displayed pages, when found;
-- `inputOperations`: one shared-core key call per input character;
-- `pagingOperations`: successful Page Down calls while finding the target;
-- `selectionOperations`: one direct candidate-selection call on success;
-- `totalOperations`: input + paging + selection, present only for a verified complete target commit;
-- `committedText` and `searchExhausted`: the selection and search evidence.
-
-Beyond `initial` and `learned`, a result records `training` (four observations after 1 to 4 selections, empty when `initial` found no target), `retentionCommits` (the retention commits made) and `retained`.
-
 Counts follow a fixed scripted policy with no arrow-key navigation or cursor edits. Uppercase letters carry the Shift modifier through the core API. First-choice and top-three hit rates can be derived by comparing `target` with `first`/`topThree`; the raw results preserve cases where Chinese-first mixed input deliberately keeps another candidate ahead.
 
-The JSON report contains the corpus itself, format version, application source version, Git revision (marked `dirty` when applicable), host OS, SHA-256 fingerprints of the fixture, full generated resource tree, Rime, Lua and runner binaries, compiled resources, core sources, schemas, dictionary/configuration inputs and relevant runner/preparation scripts. A revision plus the content hashes distinguishes a source snapshot from a published release. The actual generated resource hash binds the initial dictionary and configuration even when the application version has not changed. The fixture hash and stable sample IDs bind every result to its exact input and target.
+A revision plus the content hashes distinguishes a source snapshot from a published release. The actual generated resource hash binds the initial dictionary and configuration even when the application version has not changed. The fixture hash and stable sample IDs bind every result to its exact input and target.
 
 ## Learning curve
 
@@ -65,7 +53,5 @@ The runner prints, per sample, the target's rank cold, after each of the four tr
 - **ER, error ratio** (Suzuki & Gao 2005) between the cold arm (`initial`) and the trained arm (`learned`): `fixed` counts samples with cold rank other than 1 and learned rank 1, `broken` counts cold rank 1 and learned rank other than 1, `ER = broken / fixed`, `unavailable` when `fixed` is 0.
 
 The black-box counterpart that scores the same corpus through another input method is [the benchmark driver](../../../macOS/Experiments/BlackBoxBenchmark/README.md).
-
-Scripted operation counts are synthetic; don't pool them with live quality-record actions.
 
 The Han-only retention pool uses the same Unicode ranges as the portable replay instrument.

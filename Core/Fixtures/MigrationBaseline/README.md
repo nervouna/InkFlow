@@ -6,34 +6,13 @@
 
 - Source revision: `c918273edf1341199cf2b5a6bd84f98c5e473b79` (#53: prepared context-ranking index, bounded resource hashing).
 - Host: Apple M5 Pro, 24 GiB RAM, macOS 27.0, Xcode 27.0, Swift 6.4, SDK 27.0, no Rust toolchain.
-- Measurement build: release, `arm64-apple-macosx26.0`.
 - Command: the Swift capture chain, run locally on the worktree; its scripts and products were removed in #259 and the recorded data is kept as is.
 - Outcome: exit 0. Standalone boundaries, packaged-cache probe, ranking assertions, quality-baseline comparison, performance capture, and all seven selected regression units passed. `preparation`, `dictionary-generator`, `dictionary-store`, `dictionary-worker`, `dictionary-activation` and `check-bundle.sh` also passed on the PR branch.
 - Regression units: `voice-lexicon`, `ai-learning`, `engine-basic`, `engine-options`, `engine-english`, `engine-context`, `engine-custom-phrases`.
 
 All 21 behavioral observations match [the existing quality baseline](../QualityBaseline/baseline.json). Nineteen samples complete the five-selection learning recipe. `technical-api` and `technical-swiftui` remain unreachable, as in that baseline. First-choice matches: 15/21 initial, 17/21 after learning.
 
-The compact report includes raw report hashes, resource identities, native binary hashes, build-input fingerprints, and per-process distributions.
-
-## Measurements
-
-Five fresh processes each type 247 keys over the 21-sample corpus, then repeat that corpus four times without committing or training. This yields 1,235 first-pass and 4,940 repeated-pass key samples.
-
-| Measurement | Median | p95 | p99 | Maximum |
-| --- | ---: | ---: | ---: | ---: |
-| Headless startup, ms (5 processes) | 252.91 | 258.15 | 258.15 | 258.15 |
-| First-pass key operation, ms | 0.346 | 1.190 | 1.571 | 10.526 |
-| Repeated-pass key operation, ms | 0.317 | 1.066 | 1.375 | 2.450 |
-| Peak RSS after input, MiB (5 processes) | 57.92 | 58.14 | 58.14 | 58.14 |
-
-The five slowest samples are the first key of the first composition in each process, ranging from 9.62 to 10.53 ms. Aggregate p99 does not describe that first-key cost. With five processes, startup/memory p95/p99 equal the maximum.
-
 ## Measurement boundaries
-
-Startup measures prepared-cache descriptor validation, context-index loading, Rime initialization, session
-creation, and the default configuration. The timer starts after process launch and covers the headless
-engine with a compiled dictionary. Each process starts fresh with the operating system's filesystem
-caches intact.
 
 A key sample times synchronous `IFEngine.input`, `takeCommit`, and `snapshot`. The checked-in ASCII-letter
 corpus uses uppercase modifiers, empty preceding context, no custom phrases, and nine candidates.
@@ -43,7 +22,6 @@ selection, and learned-user latency fall outside that measurement.
 Darwin's `getrusage().ru_maxrss` reports peak resident memory in bytes after startup and after input.
 That peak includes the in-memory timing records.
 
-Percentiles use nearest rank. For an even count, the median averages the two middle values.
 Compare release builds with matching hardware, OS, toolchain, resource hashes, options, and workload.
 Review first-pass and repeated-pass distributions separately.
 

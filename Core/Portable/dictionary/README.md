@@ -1,6 +1,6 @@
 # Shared Rust dictionary generator
 
-This crate generates the Chinese dictionary, all 32 spelling profiles and the context-ranking index. It is the only generator: an isolated library and command-line tool, with no Rime, Swift, GUI, or network dependency in generation itself. The preparation scripts run its CLI; the Swift dictionary update worker calls the same library through its C ABI.
+This crate generates the Chinese dictionary, all 32 spelling profiles and the context-ranking index. The preparation scripts run its CLI; the Swift dictionary update worker calls the same library through its C ABI.
 
 Context index version 2 keeps separate frequencies for a phrase's terminal readings. Each fixed-width record contains
 the NFC phrase key (three bytes per scalar), six bytes of zero-padded lowercase terminal Pinyin and the eight-byte
@@ -30,50 +30,22 @@ bash Core/Portable/dictionary/test.sh --record
 
 Re-record only for an intended rule or data change, and explain every moved case in the PR. Change a case in `fixtures/cases.json` only for a reasoned behaviour change.
 
-Preparation may download the pinned public dictionary sources. Downloads go under ignored
-`build/dictionary-parity/inputs/`. Preparation checks byte counts and SHA-256 before use, and Rust checks
-the Git blob hash and SHA-256 again. The library and CLI use those local inputs. Comparison outputs stay
-under `build/dictionary-parity/`. The shared Cargo artifacts live under `build/dictionary/cargo/`.
-
-The CLI uses the compiled production catalog and creates a new output directory. Tests may supply an explicit catalog before the source-directory argument:
-
-```sh
-build/dictionary/cargo/release/inkflow-dictionary generate \
-  build/dictionary-parity/inputs build/dictionary-parity/inputs/legacy.yaml \
-  Core/config/chinese-overrides.tsv build/dictionary-parity/new-dictionary
-
-build/dictionary/cargo/release/inkflow-dictionary spelling \
-  build/dictionary-parity/new-dictionary/pinyin_simp.dict.yaml \
-  build/dictionary-parity/new-spelling
-```
-
-It refuses an existing output directory. Validation completes before creating output; a write failure removes only the new directory it created.
-Callers stage this new directory before publishing prepared resources.
-
 ## In-process preparation boundary
 
-`include/inkflow_dictionary.h` and its Clang module map expose the generator's C ABI from `libinkflow_dictionary.a`, the production boundary of the update worker. It calls the same Rust generation, receipt validation, and spelling functions as the CLI. It does not launch a process, touch the filesystem, or initialize Rime. Call it from preparation/update workers, never from key handling. `Core/Sources/InkFlowDomain/DictionaryGenerator.swift` is the Swift production wrapper.
+`include/inkflow_dictionary.h` and its Clang module map expose the generator's C ABI from `libinkflow_dictionary.a`, the production boundary of the update worker. Call it from preparation/update workers, never from key handling.
 
-Inputs are borrowed pointer/length buffers. The C caller supplies valid, aligned, readable storage for
-nonempty buffers and arrays. Null input pointers are accepted for empty buffers and arrays. Catalog and receipt buffers contain UTF-8 JSON; dictionary and correction inputs remain raw bytes so validation can reject malformed text. The boundary accepts at most 64 inputs, 1 MiB of catalog/corrections, 16 KiB per receipt, and the existing 128 MiB per source. Malformed transport inputs return `bridge-input` or `bridge-json`; domain failures retain their code, source, and line. Recoverable Rust panics return `bridge-panic`. Invalid foreign pointers, allocator aborts, and process crashes are outside that guarantee.
+The C caller supplies valid, aligned, readable storage for nonempty buffers and arrays. Recoverable Rust panics
+return `bridge-panic`. Invalid foreign pointers, allocator aborts, and process crashes are outside that guarantee.
 
-Every operation returns an owned opaque result. Successful generation supplies the dictionary and manifest; spelling supplies 32 named schema files plus `pinyin_simp.context.bin`; receipt validation supplies no files. Failure supplies error JSON and no files. Output pointers and names are length-delimited, not NUL-terminated, and remain valid until the caller frees the result. Result accessors require a live non-null handle. Retain the result while reading its buffers and release it
-once. Freeing a null result has no effect. Out-of-range file indices produce empty buffers. File names
-are UTF-8 basenames. The error buffer is empty on success and contains JSON with `code`, `source` and
-`line` on failure. The immutable buffer returned by `ifd_catalog` lives for the process lifetime.
-Independent calls and results may be used on different threads because they share no mutable generator state.
+Output pointers and names are length-delimited, not NUL-terminated, and remain valid until the caller frees the
+result. Result accessors require a live non-null handle. Retain the result while reading its buffers and release it
+once. Independent calls and results may be used on different threads because they share no mutable generator state.
 
-The test script compiles and links a C consumer on both desktops. On macOS it also builds a standalone Swift consumer, releases input storage before reading results, and compares the complete corpus and all spelling bytes through the ABI against the Rust CLI. `swift-ffi-corpus.json` retains that consumer's actual summary. This proves the preparation boundary, not shipping worker sandbox, packaging, or resource activation behavior.
+The test script compiles and links a C consumer on both desktops. This proves the preparation boundary, not shipping worker sandbox, packaging, or resource activation behavior.
 
 ## Reference and compatibility contract
 
-`Core/config/chinese-sources.json` is the authoritative production catalog. Rust embeds it; `IFDictionaryCatalog` reads it through the ABI without filesystem access. Rust also owns the recipe version and maximum source size. `fixtures/cases.json` supplies 43 inputs. `catalog.json` is the one pinned copy of the production catalog: checks reject drift from it, so update it by hand when the catalog changes.
-
-`reference.json` records parser errors, complete provenance manifests, dictionary hashes, and the hashes of all 32 spelling profiles and the context index for successful cases. `corpus.json` records the output for the complete pinned source set and current Chinese corrections. Comparison uses isolated build directories.
-
-The checks cover normalized readings, canonical Unicode key equality with the first display spelling retained, source/group precedence, specialty gap filling, zero weights, log-median calibration, the 100-pair bucket boundary, rounding/saturation, corrections, line/text/reading limits, and malformed input. Separate Rust tests cover receipts, invalid UTF-8, CLI replacement refusal, and output ownership. Source headers remain uninterpreted text; only the tab-separated body is read.
-
-Dictionary, spelling-profile and context-index bytes must match exactly. Manifest fields must match after JSON decoding, except calibration multipliers allow relative/absolute error up to `1e-12` for platform math libraries. This tolerance does not apply to weights, hashes, counts, or content versions. JSON spacing and floating-point number spelling are not compatibility requirements.
+`catalog.json` is the one pinned copy of the production catalog: checks reject drift from it, so update it by hand when the catalog changes.
 
 The parser preserves Foundation's whitespace character sets. Spelling profiles omit the legacy source's
 consonant-only syllables so syllable coverage leaves abbreviations available.
