@@ -8,12 +8,7 @@ mode="${1:-}"
 case "$mode" in
   --debug) signing=(--sign -); entitlements=macOS/Debug.entitlements ;;
   --developer-id)
-    plist="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.release.local.plist"
-    identity="${INKFLOW_SIGN_IDENTITY:-$(plutil -extract INKFLOW_SIGN_IDENTITY raw "$plist" 2>/dev/null || true)}"
-    if [[ -z "$identity" ]]; then
-      echo "Set INKFLOW_SIGN_IDENTITY (Developer ID SHA1, OU T7976FL2LP) or add it to $plist" >&2
-      exit 2
-    fi
+    identity="${INKFLOW_SIGN_IDENTITY:?set it from the main checkout .release.local.plist (Developer ID OU T7976FL2LP)}"
     signing=(--options runtime --timestamp --sign "$identity"); entitlements=macOS/DeveloperID.entitlements ;;
   *) echo 'Usage: install.sh --developer-id | --debug (development debugging only)' >&2; exit 2 ;;
 esac
