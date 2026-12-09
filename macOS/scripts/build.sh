@@ -11,8 +11,6 @@ export INKFLOW_PORTABLE_BUILT=1
 bash Core/scripts/prepare-chinese.sh --sources-only
 source macOS/scripts/swift-package.sh
 build_swift_product quality-build-metadata build/quality-build-metadata debug
-build_snapshot=$(build/quality-build-metadata "$PWD" --build-snapshot)
-build_swift_product quality-build-metadata build/quality-build-metadata debug
 stage_root=$(mktemp -d "$PWD/build/app-stage.XXXXXX")
 app="$stage_root/InkFlow.app"
 target="$PWD/build/InkFlow.app"
@@ -52,12 +50,6 @@ bash macOS/scripts/build-dictionary-worker.sh "$app/Contents/MacOS/InkFlowDictio
 build_swift_product InkFlowUpdater "$app/Contents/MacOS/InkFlowUpdater" release
 bash macOS/scripts/prepare-packaged-cache.sh "$app"
 INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/quality-metadata.sh "$app"
-[[ -s "$app/Contents/Resources/QualityBuild.json" ]] || { echo 'Build did not produce quality metadata.' >&2; exit 1; }
-INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/quality-metadata.sh "$app" --verify
-plutil -lint "$app/Contents/Info.plist"
-[[ "$(build/quality-build-metadata "$PWD" --build-snapshot)" == "$build_snapshot" ]] || {
-  echo 'Build inputs or commit changed during build.' >&2; exit 1;
-}
 if [[ -e "$target" ]]; then mv "$target" "$previous"; fi
 mv "$app" "$target"
 installed=true

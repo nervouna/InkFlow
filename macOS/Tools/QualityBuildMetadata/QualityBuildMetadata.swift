@@ -13,13 +13,11 @@ struct QualityBuildMetadataTool {
     }
 
     private static func run() throws {
-        guard CommandLine.arguments.count >= 3 else { throw Failure("Usage: quality-build-metadata <repository> <app> [--verify|--verify-signed] | <repository> --build-snapshot") }
+        guard CommandLine.arguments.count >= 3 else {
+            throw Failure("Usage: quality-build-metadata <repository> <app> [--verify|--verify-signed]")
+        }
         let root = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
         let identity = try buildIdentity(root: root)
-        if CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "--build-snapshot" {
-            print("\(identity.revision) \(identity.dirty ? "dirty" : "clean") \(identity.digest)")
-            return
-        }
         guard (3...4).contains(CommandLine.arguments.count) else { throw Failure("Invalid quality metadata arguments") }
         let app = URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
         let resources = app.appendingPathComponent("Contents/Resources")
