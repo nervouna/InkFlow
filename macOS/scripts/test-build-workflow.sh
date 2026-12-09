@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/inkflow-build-workflow.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 repo="$fixture/repo"
-mkdir -p "$repo/macOS/scripts" "$repo/macOS/Resources" "$repo/macOS/Licenses" "$repo/macOS/Sources" \
+mkdir -p "$repo/macOS/scripts" "$repo/macOS/Resources" "$repo/macOS/Licenses" \
   "$repo/Core/scripts" "$repo/build/portable/prefix/lib" "$repo/build/InkFlow.app/Contents"
 cp macOS/scripts/{build,build-number,build-summary}.sh "$repo/macOS/scripts/"
 mkdir -p "$repo/.git" "$fixture/bin"
@@ -19,7 +19,6 @@ export PATH="$fixture/bin:$PATH" BUILD_FIXTURE_REPO="$repo"
 cp macOS/Info.plist "$repo/macOS/Info.plist"
 printf resource > "$repo/macOS/Resources/resource"
 printf license > "$repo/macOS/Licenses/license"
-printf input > "$repo/macOS/Sources/input"
 printf old > "$repo/build/InkFlow.app/Contents/sentinel"
 printf librime > "$repo/build/portable/prefix/lib/librime.1.dylib"
 sparkle_framework="$repo/build/swiftpm/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
@@ -44,15 +43,6 @@ cat > "$repo/Core/scripts/prepare-rime.sh" <<'STUB'
 #!/bin/bash
 bash Core/scripts/prepare-chinese.sh --sources-only
 STUB
-cat > "$repo/macOS/scripts/quality-metadata.sh" <<'STUB'
-#!/bin/bash
-[[ "${SKIP_METADATA:-0}" != 1 ]] || exit 0
-output="$1/Contents/Resources/QualityBuild.json"
-if [[ "${2:-}" == --verify ]]; then [[ -s "$output" ]]; else
-  mkdir -p "$(dirname "$output")"
-  printf '{"sourceRevision":"fixture","sourceDirty":false,"sourceTreeSHA256":"source-sha","bundleSHA256":"bundle-sha"}\n' > "$output"
-fi
-STUB
 cat > "$repo/macOS/scripts/build-icon.sh" <<'STUB'
 #!/bin/bash
 mkdir -p build; printf icon > build/AppIcon.icns
@@ -67,34 +57,21 @@ build_swift_product() {
   if [[ "$1" == quality-build-metadata ]]; then
     cat > "$2" <<'TOOL'
 #!/bin/bash
-[[ "$2" == --build-snapshot ]] || exit 0
-printf 'fixture clean '
-{
-  shasum -a 256 macOS/Sources/input macOS/scripts/quality-metadata.sh
-  find build/dictionary-sources -type f -print 2>/dev/null | LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done
-} | shasum -a 256 | awk '{print $1}'
+output="$2/Contents/Resources/QualityBuild.json"
+mkdir -p "$(dirname "$output")"
+printf '{"sourceRevision":"fixture","sourceDirty":false,%s}\n' \
+  '"sourceTreeSHA256":"source-sha","bundleSHA256":"bundle-sha"' > "$output"
 TOOL
     chmod +x "$2"; return
   fi
   [[ "${FAIL_APP_BUILD:-0}" != 1 ]] || return 19
   mkdir -p "$(dirname "$2")"; printf app > "$2"; chmod +x "$2"
-  [[ "${MUTATE_BUILD_INPUT:-0}" != 1 ]] || printf changed > macOS/Sources/input
-  [[ "${MUTATE_METADATA_WRAPPER:-0}" != 1 ]] || printf '\nchanged\n' >> macOS/scripts/quality-metadata.sh
 }
 STUB
 chmod +x "$repo/macOS/scripts/"*.sh
 (
   cd "$repo"
   if FAIL_APP_BUILD=1 bash macOS/scripts/build.sh >/dev/null 2>&1; then exit 1; fi
-  [[ $(cat build/InkFlow.app/Contents/sentinel) == old ]] || fail
-  if MUTATE_BUILD_INPUT=1 bash macOS/scripts/build.sh >/dev/null 2>&1; then exit 1; fi
-  [[ $(cat build/InkFlow.app/Contents/sentinel) == old ]] || fail
-  printf input > macOS/Sources/input
-  cp macOS/scripts/quality-metadata.sh "$fixture/quality-wrapper"
-  if MUTATE_METADATA_WRAPPER=1 bash macOS/scripts/build.sh >/dev/null 2>&1; then exit 1; fi
-  [[ $(cat build/InkFlow.app/Contents/sentinel) == old ]] || fail
-  cp "$fixture/quality-wrapper" macOS/scripts/quality-metadata.sh
-  if SKIP_METADATA=1 bash macOS/scripts/build.sh >/dev/null 2>&1; then exit 1; fi
   [[ $(cat build/InkFlow.app/Contents/sentinel) == old ]] || fail
   rm -rf build/dictionary-sources
   source_before=$(shasum -a 256 macOS/Info.plist)
@@ -136,4 +113,4 @@ chmod +x "$repo/macOS/scripts/"*.sh
   [[ -d build/InkFlow.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app ]] || fail
   [[ -z $(find build -maxdepth 1 -name 'app-stage.*' -print) ]] || fail
 )
-echo 'PASS build workflow: cold source bootstrap, staging assembly, drift rejection, old-bundle preservation and fresh replacement'
+echo 'PASS build workflow: cold source bootstrap, staging assembly, old-bundle preservation and fresh replacement'

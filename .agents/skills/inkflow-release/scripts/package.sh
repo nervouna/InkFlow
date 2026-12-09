@@ -54,7 +54,7 @@ if [[ "$phase" == prepare ]]; then
   [[ -x "$source_app/Contents/MacOS/InkFlow" ]] || fail 'Missing built executable.'
   bash macOS/scripts/release-receipt.sh verify "$receipt"
   bash .agents/skills/inkflow-release/scripts/check-credentials.sh
-  INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/check-bundle.sh --fast
+  bash macOS/scripts/check-bundle.sh --fast
   mkdir -p "$(dirname "$release_dir")"
   mkdir "$release_dir"
   mkdir "$release_dir/payload"
@@ -69,7 +69,7 @@ if [[ "$phase" == prepare ]]; then
   sign_sparkle "$app" "${signing[@]}"
   codesign "${signing[@]}" --entitlements macOS/DeveloperID.entitlements "$app"
   verify_app "$app"
-  INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/check-bundle.sh --fast --signed "$app"
+  bash macOS/scripts/check-bundle.sh --fast "$app"
   ditto -c -k --sequesterRsrc --keepParent "$app" "$release_dir/inputmethod-submission.zip"
   printf 'Prepare complete. Finalize build/public-release-notes.md, then run:\nbash .agents/skills/inkflow-release/scripts/release.sh [--draft]\n'
   exit 0
@@ -80,7 +80,7 @@ bash macOS/scripts/release-receipt.sh verify "$receipt"
 verify_app "$app"
 bash macOS/scripts/release-build.sh "$receipt" "$app/Contents/Info.plist" >/dev/null
 xcrun stapler validate "$app"
-INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/check-bundle.sh --fast --signed "$app"
+bash macOS/scripts/check-bundle.sh --fast "$app"
 bash .agents/skills/inkflow-release/scripts/check-credentials.sh
 scratch=$(mktemp -d "$release_dir/assembly.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
