@@ -39,6 +39,6 @@ The existing [dependency inventory](../../macOS/DEPENDENCIES.md), [Chinese dicti
 
 ## Channels
 
-Direct Linux packages and notarized macOS downloads: the native licenses permit redistribution with notices, and the release attaches the dictionary source bundle. A portable build still has to collect the native-runtime notices above.
+Notarized macOS downloads: the native licenses permit redistribution with notices, and the release attaches the dictionary source bundle. A portable build still has to collect the native-runtime notices above.
 
 An iOS App Store keyboard needs a GPL/LGPL review against store terms before choosing its resource profile. Android and Windows reviews belong to their delivery phases.

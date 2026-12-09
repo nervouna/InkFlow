@@ -1,6 +1,6 @@
 # Quality data export and cross-device analysis
 
-Manual quality exports let you analyze the records retained on several computers together. They do not transfer personal learning or change candidate ranking. This page covers macOS records only. Linux has its own reporter, [Linux/scripts/quality.py](../Linux/README.md#local-chinese-selection-quality), whose aggregate export this contract rejects.
+Manual quality exports let you analyze the records retained on several computers together. They do not transfer personal learning or change candidate ranking.
 
 ## Export and transfer
 

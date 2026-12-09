@@ -108,7 +108,7 @@ class AssertionTests(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_only_test_scripts_are_checked(self):
-        for path in ("macOS/scripts/build.sh", "Linux/fcitx5/test.sh", "scripts/test-x.py"):
+        for path in ("macOS/scripts/build.sh", "Core/Portable/test.sh", "scripts/test-x.py"):
             with self.subTest(path=path):
                 self.assertEqual(rows(path, b"[[ -f a ]]\n"), [])
 
