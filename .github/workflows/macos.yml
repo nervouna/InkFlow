@@ -28,7 +28,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           code=true
-          if [[ -n "$BASE" ]] && ! git diff --name-only "$BASE...HEAD" | grep -qvE '(\.md$|^docs/|^\.agents/|^scripts/|^\.github/workflows/ci\.yml$)'; then
+          if [[ -n "$BASE" ]] && ! git diff --name-only "$BASE...HEAD" | grep -qvE '(\.md$|^docs/|^\.agents/|^scripts/|^\.github/ISSUE_TEMPLATE/|^\.github/workflows/ci\.yml$)'; then
             code=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
