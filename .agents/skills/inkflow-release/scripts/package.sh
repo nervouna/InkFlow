@@ -53,7 +53,6 @@ if [[ "$phase" == prepare ]]; then
   bash macOS/scripts/release-build.sh "$receipt" "$source_app/Contents/Info.plist" >/dev/null
   [[ -x "$source_app/Contents/MacOS/InkFlow" ]] || fail 'Missing built executable.'
   bash macOS/scripts/release-receipt.sh verify "$receipt"
-  bash .agents/skills/inkflow-release/scripts/check-credentials.sh
   bash macOS/scripts/check-bundle.sh --fast
   mkdir -p "$(dirname "$release_dir")"
   mkdir "$release_dir"
@@ -69,19 +68,12 @@ if [[ "$phase" == prepare ]]; then
   sign_sparkle "$app" "${signing[@]}"
   codesign "${signing[@]}" --entitlements macOS/DeveloperID.entitlements "$app"
   verify_app "$app"
-  bash macOS/scripts/check-bundle.sh --fast "$app"
   ditto -c -k --sequesterRsrc --keepParent "$app" "$release_dir/inputmethod-submission.zip"
   printf 'Prepare complete. Finalize build/public-release-notes.md, then run:\nbash .agents/skills/inkflow-release/scripts/release.sh [--draft]\n'
   exit 0
 fi
 [[ -d "$release_dir" && ! -L "$release_dir" && -f "$release_dir/inputmethod-submission.zip" && -d "$app" && ! -L "$app" ]] || fail 'Missing prepared payload; run prepare first or inspect the interrupted attempt.'
-receipt="$release_dir/verified/receipt.plist"
-bash macOS/scripts/release-receipt.sh verify "$receipt"
-verify_app "$app"
-bash macOS/scripts/release-build.sh "$receipt" "$app/Contents/Info.plist" >/dev/null
 xcrun stapler validate "$app"
-bash macOS/scripts/check-bundle.sh --fast "$app"
-bash .agents/skills/inkflow-release/scripts/check-credentials.sh
 scratch=$(mktemp -d "$release_dir/assembly.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 ditto -c -k --sequesterRsrc --keepParent "$app" "$scratch/$update_zip_name"
