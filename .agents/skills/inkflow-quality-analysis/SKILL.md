@@ -6,8 +6,6 @@ description: Review InkFlow's recorded input quality with calendar trends, versi
 # InkFlow Quality Analysis
 
 Run [quality.py](scripts/quality.py) with `python3`; each command has `--help`.
-It reads macOS records only. Linux has its own reporter, `Linux/scripts/quality.py`, whose aggregate export this script rejects:
-see the [Linux README](../../../Linux/README.md#local-chinese-selection-quality).
 
 ## Routine review
 

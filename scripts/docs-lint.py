@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-TOP_DIRS = ("Core", "macOS", "Linux", "schemas", "docs", "scripts", ".agents", ".github")
+TOP_DIRS = ("Core", "macOS", "schemas", "docs", "scripts", ".agents", ".github")
 EXCLUDED = ("Core/Fixtures/", "macOS/Licenses/")
 TEST_RUNNER = "macOS/scripts/test.sh"
 SKILL = re.compile(r"^\.agents/skills/([^/]+)/SKILL\.md$")
