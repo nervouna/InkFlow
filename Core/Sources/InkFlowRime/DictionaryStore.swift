@@ -80,12 +80,11 @@ package struct IFDictionaryRuntime: Sendable {
     package let resources: URL
     package let helper: URL
     package let libraries: [URL]
+    package static let buildMetadataFilename = "QualityBuild.json"
     package func fingerprint() throws -> String {
-        var files = try IFDictionaryFiles.hashes(in: resources, excluding: [IFDictionaryCatalog.dictionaryFilename,
-            IFDictionaryManifest.filename, IFDictionaryCatalog.legacyFilename])
-        files["@helper"] = try IFDictionaryFiles.hash(helper)
-        for (offset, library) in libraries.enumerated() { files["@library/\(offset)/\(library.lastPathComponent)"] = try IFDictionaryFiles.hash(library) }
-        return IFDictionaryHash.sha256(try IFDictionaryFiles.encode(files))
+        let metadata = resources.deletingLastPathComponent().appendingPathComponent(Self.buildMetadataFilename)
+        do { return IFDictionaryHash.sha256(try Data(contentsOf: metadata)) }
+        catch { throw IFDictionaryUpdateError(.prepare, "runtime-fingerprint") }
     }
     package init(resources: URL,
         helper: URL,

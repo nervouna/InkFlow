@@ -116,6 +116,10 @@ package struct NativePreparationFixture: Sendable {
             try FileManager.default.copyItem(at: cache, to: resources.deletingLastPathComponent().appendingPathComponent(IFPackagedCache.directory))
         }
         try FileManager.default.copyItem(at: runtime.helper, to: helper)
+        let metadata = IFDictionaryRuntime.buildMetadataFilename
+        try FileManager.default.copyItem(
+            at: runtime.resources.deletingLastPathComponent().appendingPathComponent(metadata),
+            to: resources.deletingLastPathComponent().appendingPathComponent(metadata))
         return .init(resources: resources, helper: helper, libraries: runtime.libraries)
     }
 }

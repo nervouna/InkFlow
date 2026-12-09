@@ -33,6 +33,7 @@ if ! $preparation_only; then
   inkflow_test_timing_report core-dictionaries source "$stage_started"
 fi
 ditto "$shared" "$scratch/runtime/Resources/Rime"
+printf '{"appBuild":"core-dictionary-tests"}\n' > "$scratch/runtime/Resources/QualityBuild.json"
 mkdir -p "$scratch/runtime/bin" "$scratch/scenarios"
 cp build/core-tests/dictionary-preparation-fixture "$scratch/runtime/bin/preparation-fixture"
 stage_started=$(inkflow_test_timing_now)
