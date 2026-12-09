@@ -59,7 +59,7 @@ jobs:
         run: bash Core/Portable/dictionary/test.sh
 
   scripts:
-    name: Script tests
+    name: Script and frontend helper tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
