@@ -1,6 +1,6 @@
 ---
 name: inkflow-release
-description: Publish or draft an InkFlow macOS release from main, or publish a drafted Linux release. Use for release requests with a version or major/minor/patch. For a local trial build, use the macOS development guide.
+description: Publish or draft an InkFlow macOS release from main. Use for release requests with a version or major/minor/patch. For a local trial build, use the macOS development guide.
 ---
 
 # InkFlow release
@@ -33,7 +33,7 @@ release_scripts=.agents/skills/inkflow-release/scripts
 1. **Preflight.** On a clean checkout at `origin/main`, run `git fetch origin --tags` and fast-forward only. Confirm
    the proposed tag is free. Run `gh auth status` and `bash "$release_scripts/check-credentials.sh"`.
    `gh api repos/nervouna/InkFlow/releases/latest --jq .tag_name` must start with `v`; if not, restore it first
-   ([Linux release](references/linux.md)).
+   with `gh release edit <latest macOS tag> --latest`.
 2. **Bump.** Set `bump` to the selected component and run `bash "$release_scripts/bump-version.sh" "$bump"`.
    Verify the resulting version. Commit only `macOS/Info.plist` as `chore(release): vX.Y.Z (build N)`.
 3. **Verify once.** Run `bash macOS/scripts/release-verification.sh`. If a unit fails, fix and commit the change
@@ -60,7 +60,3 @@ Fetch `origin/main` and tags before selecting the version and preparing notes.
 
 Read [release recovery](references/recovery.md) before retrying an interrupted run. Report the release or draft
 URL, version/build and verification result.
-
-## Linux release
-
-Publish a drafted `linux-vX.Y.Z` as described in [Linux release](references/linux.md).

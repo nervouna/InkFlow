@@ -6,8 +6,6 @@
 
 ## 安装与启用
 
-ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release 下载。[Linux 安装和更新说明](Linux/README.md)
-
 安装已发布版本：
 
 1. 从 [最新版本下载页面](https://github.com/nervouna/InkFlow/releases/latest) 下载 `InkFlow-<版本>-<构建号>-arm64.pkg`，双击打开并按提示安装。安装包经过签名和公证，安装到 `/Library/Input Methods`，需要管理员密码，结束时要求注销并重新登录一次。
@@ -90,5 +88,4 @@ ARM64 Omarchy/Hyprland 的实验性 Fcitx5 版本可从独立的 Linux Release �
 ## 开发
 
 - macOS：`bash macOS/scripts/build.sh` 构建开发版，`bash macOS/scripts/install.sh --developer-id` 安装；安装与更新流程见[输入源生命周期](macOS/Docs/InputSourceLifecycle.md)，构建标识见[构建元数据](macOS/Docs/BuildMetadata.md)，发布见 [inkflow-release](.agents/skills/inkflow-release/SKILL.md)。
-- Linux 前端见 [Fcitx5 适配器](Linux/fcitx5/README.md)。
 - 共享词库的准备见[共享词库准备](docs/shared-dictionary-preparation.md)，与其他输入法的对比见[黑盒基准](macOS/Experiments/BlackBoxBenchmark/README.md)，仓库约定见 [AGENTS.md](AGENTS.md)。

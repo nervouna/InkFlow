@@ -21,7 +21,6 @@ SUFFIXES = {
 FILENAMES = {
     "CMakeLists.txt": "cmake", ".editorconfig": "ini", ".gitignore": "gitignore",
     "macOS/Package/preinstall": "bash", "macOS/Package/postinstall": "bash",
-    "Linux/fcitx5/inkflow.conf.in": "ini",
 }
 COMMENT_NODES = {
     "cmake": ("line_comment", "bracket_comment"),
