@@ -30,15 +30,8 @@ def run(*args, cwd=None):
     subprocess.run([str(a) for a in args], cwd=cwd, check=True)
 
 
-def main():
-    if sys.platform not in ('linux', 'darwin'):
-        raise SystemExit('Only Linux and macOS are supported by this probe')
-    target = deployment_target()
-    if target:
-        os.environ['MACOSX_DEPLOYMENT_TARGET'] = target
-    lock = json.loads((HERE / 'native-sources.lock.json').read_text())
-    sources = BUILD / 'sources'
-    sources.mkdir(parents=True, exist_ok=True)
+def dependencies(lock, sources, cmake):
+    """Fetch the pinned sources and install the static libraries and librime into PREFIX."""
     for name, item in lock.items():
         archive = BUILD / (name + ('.tar.bz2' if name == 'boost' else '.tar.gz'))
         if archive.exists() and digest(archive) != item['sha256']:
@@ -65,17 +58,6 @@ def main():
     if not thirdparty.exists():
         thirdparty.symlink_to(sources / 'lua', target_is_directory=True)
 
-    def cmake(name, *options, source=None):
-        binary = BUILD / ('cmake-' + name)
-        run('cmake', '-S', source or sources / name, '-B', binary, '-G', 'Ninja',
-            '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
-            '-DCMAKE_INSTALL_LIBDIR=lib', f'-DCMAKE_INSTALL_PREFIX={PREFIX}',
-            f'-DCMAKE_PREFIX_PATH={PREFIX}', '-DBUILD_SHARED_LIBS=OFF',
-            '-DBUILD_TESTING=OFF', *([f'-DCMAKE_OSX_DEPLOYMENT_TARGET={target}'] if target else []),
-            *options)
-        run('cmake', '--build', binary, '--parallel', os.environ.get('CMAKE_BUILD_PARALLEL_LEVEL', '4'))
-        run('cmake', '--install', binary)
-
     cmake('glog', '-DWITH_GFLAGS=OFF', '-DWITH_GTEST=OFF', '-DWITH_UNWIND=none')
     cmake('leveldb', '-DLEVELDB_BUILD_TESTS=OFF', '-DLEVELDB_BUILD_BENCHMARKS=OFF',
           '-DHAVE_SNAPPY=OFF', '-DHAVE_CRC32C=OFF', '-DHAVE_TCMALLOC=OFF')
@@ -96,6 +78,38 @@ def main():
           '-DCMAKE_DISABLE_FIND_PACKAGE_Gflags=ON',
           f'-DBOOST_ROOT={PREFIX}', f'-DBoost_INCLUDE_DIR={PREFIX}/include',
           f'-DCMAKE_INSTALL_RPATH={PREFIX / "lib" if sys.platform == "darwin" else "$ORIGIN;$ORIGIN/../lib"}')
+
+
+def main():
+    if sys.platform not in ('linux', 'darwin'):
+        raise SystemExit('Only Linux and macOS are supported by this probe')
+    target = deployment_target()
+    if target:
+        os.environ['MACOSX_DEPLOYMENT_TARGET'] = target
+    lock = json.loads((HERE / 'native-sources.lock.json').read_text())
+    sources = BUILD / 'sources'
+    sources.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(json.dumps([lock, digest(Path(__file__)), target, sys.platform, os.uname().machine])
+                         .encode()).hexdigest()
+    stamp = BUILD / 'native-deps.stamp'
+    built = (stamp.exists() and stamp.read_text() == key and (sources / 'rime/include').is_dir()
+             and any((PREFIX / 'lib' / name).exists() for name in ('librime.dylib', 'librime.so')))
+
+    def cmake(name, *options, source=None):
+        binary = BUILD / ('cmake-' + name)
+        run('cmake', '-S', source or sources / name, '-B', binary, '-G', 'Ninja',
+            '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
+            '-DCMAKE_INSTALL_LIBDIR=lib', f'-DCMAKE_INSTALL_PREFIX={PREFIX}',
+            f'-DCMAKE_PREFIX_PATH={PREFIX}', '-DBUILD_SHARED_LIBS=OFF',
+            '-DBUILD_TESTING=OFF', *([f'-DCMAKE_OSX_DEPLOYMENT_TARGET={target}'] if target else []),
+            *options)
+        run('cmake', '--build', binary, '--parallel', os.environ.get('CMAKE_BUILD_PARALLEL_LEVEL', '4'))
+        run('cmake', '--install', binary)
+
+    if not built:
+        stamp.unlink(missing_ok=True)
+        dependencies(lock, sources, cmake)
+        stamp.write_text(key)
     cmake('bridge', source=HERE / 'native')
     cache = (BUILD / 'cmake-bridge/CMakeCache.txt').read_text().splitlines()
     compiler = next(line.split('=', 1)[1] for line in cache
