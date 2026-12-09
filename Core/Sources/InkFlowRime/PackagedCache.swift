@@ -15,15 +15,24 @@ package struct IFPackagedCache: Codable {
         let manifest = try IFDictionaryFiles.decode(IFDictionaryManifest.self, at: resources.appendingPathComponent(IFDictionaryManifest.filename))
         try IFDictionaryStore.validateMetadata(manifest)
         guard receipt.formatVersion == 1, receipt.contentVersion == manifest.contentVersion,
-              receipt.resources[IFDictionaryCatalog.dictionaryFilename] == manifest.dictionarySHA256,
-              receipt.resources == (try IFDictionaryFiles.hashes(in: resources)),
-              receipt.compiled == (try compiledHashes(cache)) else {
+              receipt.resources[IFDictionaryCatalog.dictionaryFilename] == manifest.dictionarySHA256 else {
             throw IFDictionaryUpdateError(.recovery, "packaged-cache-integrity")
         }
-        guard CompiledFiles.names.allSatisfy({ receipt.compiled[$0] != nil }) else {
+        guard CompiledFiles.names.allSatisfy({
+            receipt.compiled[$0] != nil && FileManager.default.fileExists(atPath: cache.appendingPathComponent($0).path)
+        }) else {
             throw IFDictionaryUpdateError(.recovery, "packaged-cache-incomplete")
         }
         return .init(version: nil, manifest: manifest, sharedData: resources, cache: cache)
+    }
+
+    package static func verify(resources: URL) throws {
+        let cache = resources.deletingLastPathComponent().appendingPathComponent(directory)
+        let receipt = try IFDictionaryFiles.decode(Self.self, at: cache.appendingPathComponent(filename))
+        guard receipt.resources == (try IFDictionaryFiles.hashes(in: resources)),
+              receipt.compiled == (try compiledHashes(cache)) else {
+            throw IFDictionaryUpdateError(.recovery, "packaged-cache-integrity")
+        }
     }
 
     package static func compiledHashes(_ cache: URL) throws -> [String: String] {
