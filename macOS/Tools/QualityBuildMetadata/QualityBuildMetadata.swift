@@ -13,22 +13,16 @@ struct QualityBuildMetadataTool {
     }
 
     private static func run() throws {
-        guard CommandLine.arguments.count >= 3 else {
-            throw Failure("Usage: quality-build-metadata <repository> <app> [--verify|--verify-signed]")
+        guard CommandLine.arguments.count == 3 else {
+            throw Failure("Usage: quality-build-metadata <repository> <app>")
         }
         let root = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
         let identity = try buildIdentity(root: root)
-        guard (3...4).contains(CommandLine.arguments.count) else { throw Failure("Invalid quality metadata arguments") }
         let app = URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
         let resources = app.appendingPathComponent("Contents/Resources")
         let output = resources.appendingPathComponent("QualityBuild.json")
-        let option = CommandLine.arguments.count == 4 ? CommandLine.arguments[3] : nil
-        guard option == nil || option == "--verify" || option == "--verify-signed" else { throw Failure("Unknown metadata option") }
-        let verify = option != nil
-        let signedVerification = option == "--verify-signed"
-        let resourceFiles = try regularFiles(root: resources, excluding: [output])
-        let bundleFiles = try regularFiles(root: app, excluding: [output], excludingCodeSignatureArtifacts: true,
-                                           allowingSparkleFrameworkSymlinks: true)
+        let resourceFiles = try files(root: resources, excluding: output)
+        let bundleFiles = try files(root: app, excluding: output)
         let rankingSources = try manifest(root.appendingPathComponent("macOS/Quality/ranking-sources.txt"), root: root,
                                           requireTracked: true)
         let rankingResources = try manifest(root.appendingPathComponent("macOS/Quality/ranking-resources.txt"), root: resources,
@@ -36,63 +30,12 @@ struct QualityBuildMetadataTool {
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")), format: nil)
         guard let info = info as? [String: Any], let version = info["CFBundleShortVersionString"] as? String,
               let build = info["CFBundleVersion"] as? String else { throw Failure("Missing app version/build") }
-        let bundleSHA256 = signedVerification ? "ignored-for-signed-verification"
-            : try digest(bundleFiles, root: app, canonicalizingCodeSignatures: true)
         let metadata = try QualityBuildMetadataAccess.encoded(sourceRevision: identity.revision, sourceTreeSHA256: identity.digest,
             sourceDirty: identity.dirty, bundledResourcesSHA256: try digest(resourceFiles, root: resources),
-            bundleSHA256: bundleSHA256,
+            bundleSHA256: try digest(bundleFiles, root: app),
             rankingSourceSHA256: try digest(rankingSources, root: root),
             rankingResourcesSHA256: try digest(rankingResources, root: resources), appVersion: version, appBuild: build)
-        if verify {
-            let saved = try Data(contentsOf: output)
-            let matches = signedVerification ? try matchesExceptBundleSHA256(saved: saved, expected: metadata) : saved == metadata
-            guard matches else { throw Failure("Quality build metadata does not match current source and bundled resources") }
-            if signedVerification {
-                print("PASS signed quality build metadata: source, resources, ranking inputs, version and build")
-            } else {
-                print("PASS quality build metadata: full build and audited ranking inputs")
-            }
-        } else {
-            try metadata.write(to: output, options: .atomic)
-        }
-    }
-
-    private static func matchesExceptBundleSHA256(saved: Data, expected: Data) throws -> Bool {
-        let keys: Set<String> = ["sourceRevision", "sourceTreeSHA256", "sourceDirty",
-            "bundledResourcesSHA256", "bundleSHA256", "rankingSourceSHA256",
-            "rankingResourcesSHA256", "appVersion", "appBuild"]
-        guard let savedObject = try JSONSerialization.jsonObject(with: saved) as? [String: Any],
-              let expectedObject = try JSONSerialization.jsonObject(with: expected) as? [String: Any],
-              Set(savedObject.keys) == keys, Set(expectedObject.keys) == keys else {
-            throw Failure("Invalid quality build metadata")
-        }
-        let decoder = JSONDecoder()
-        let savedMetadata = try decoder.decode(StrictMetadata.self, from: saved)
-        let expectedMetadata = try decoder.decode(StrictMetadata.self, from: expected)
-        return savedMetadata.matchesProvenance(of: expectedMetadata)
-    }
-
-    private struct StrictMetadata: Decodable {
-        let sourceRevision: String
-        let sourceTreeSHA256: String
-        let sourceDirty: Bool
-        let bundledResourcesSHA256: String
-        let bundleSHA256: String
-        let rankingSourceSHA256: String
-        let rankingResourcesSHA256: String
-        let appVersion: String
-        let appBuild: String
-
-        func matchesProvenance(of other: Self) -> Bool {
-            sourceRevision == other.sourceRevision
-                && sourceTreeSHA256 == other.sourceTreeSHA256
-                && sourceDirty == other.sourceDirty
-                && bundledResourcesSHA256 == other.bundledResourcesSHA256
-                && rankingSourceSHA256 == other.rankingSourceSHA256
-                && rankingResourcesSHA256 == other.rankingResourcesSHA256
-                && appVersion == other.appVersion
-                && appBuild == other.appBuild
-        }
+        try metadata.write(to: output, options: .atomic)
     }
 
     private static func buildIdentity(root: URL) throws -> (revision: String, dirty: Bool, digest: String) {
@@ -131,44 +74,16 @@ struct QualityBuildMetadataTool {
             "macOS/Design/", "Core/Data/", "Core/config/", "macOS/Licenses/", "schemas/"]
         if prefixes.contains(where: path.hasPrefix) { return true }
         let scripts = ["build.sh", "build-number.sh", "build-summary.sh", "build-icon.sh", "build-dictionary-worker.sh",
-            "dependencies.sh", "prepare-packaged-cache.sh",
-            "quality-metadata.sh", "swift-package.sh"]
+            "dependencies.sh", "prepare-packaged-cache.sh", "swift-package.sh"]
         if path.hasPrefix("macOS/scripts/") && scripts.contains(String(path.dropFirst("macOS/scripts/".count))) { return true }
         return false
     }
 
-    private static func regularFiles(root: URL, excluding: Set<URL>,
-                                     excludingCodeSignatureArtifacts: Bool = false,
-                                     allowingSparkleFrameworkSymlinks: Bool = false) throws -> [String] {
-        try FileManager.default.subpathsOfDirectory(atPath: root.path).compactMap { path in
-            if excludingCodeSignatureArtifacts && (path.split(separator: "/").contains("_CodeSignature")
-                || path == "Contents/CodeResources") {
-                return nil
-            }
+    private static func files(root: URL, excluding: URL) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: root.path).filter { path in
             let url = root.appendingPathComponent(path).standardizedFileURL
-            if excluding.contains(url) { return nil }
             let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
-            if type == .typeSymbolicLink {
-                let frameworkPrefix = "Contents/Frameworks/Sparkle.framework/"
-                guard allowingSparkleFrameworkSymlinks, path.hasPrefix(frameworkPrefix) else {
-                    throw Failure("Bundle symlinks are unsupported by quality metadata: \(path)")
-                }
-                let destination = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
-                let frameworkRoot = root.appendingPathComponent("Contents/Frameworks/Sparkle.framework")
-                    .standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
-                let lexicalDestination = url.deletingLastPathComponent()
-                    .appendingPathComponent(destination).standardizedFileURL
-                let resolvedDestination = lexicalDestination.resolvingSymlinksInPath().standardizedFileURL
-                guard !destination.hasPrefix("/"), !destination.split(separator: "/").contains(".."),
-                      lexicalDestination.path.hasPrefix(root.appendingPathComponent("Contents/Frameworks/Sparkle.framework")
-                        .standardizedFileURL.path + "/"),
-                      resolvedDestination.path.hasPrefix(frameworkRoot.path + "/"),
-                      FileManager.default.fileExists(atPath: url.path) else {
-                    throw Failure("Unsafe or broken Sparkle.framework symlink: \(path) -> \(destination)")
-                }
-                return path
-            }
-            return type == .typeRegular ? path : nil
+            return url != excluding && (type == .typeRegular || type == .typeSymbolicLink)
         }
     }
 
@@ -195,8 +110,7 @@ struct QualityBuildMetadataTool {
         return entries
     }
 
-    private static func digest(_ paths: [String], root: URL,
-                               canonicalizingCodeSignatures: Bool = false) throws -> String {
+    private static func digest(_ paths: [String], root: URL) throws -> String {
         var hash = SHA256()
         for path in Set(paths).sorted() {
             let url = root.appendingPathComponent(path)
@@ -210,48 +124,12 @@ struct QualityBuildMetadataTool {
                 content = Data(try FileManager.default.destinationOfSymbolicLink(atPath: url.path).utf8)
             } else {
                 kind = "file"
-                let bytes = try Data(contentsOf: url)
-                content = canonicalizingCodeSignatures ? try unsignedMachO(bytes, path: path) : bytes
+                content = try Data(contentsOf: url)
             }
             hash.update(data: Data("\(path.utf8.count):\(path)\(kind):\(content.count):".utf8))
             hash.update(data: content)
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func unsignedMachO(_ data: Data, path: String) throws -> Data {
-        let magics: Set<[UInt8]> = [
-            [0xce, 0xfa, 0xed, 0xfe], [0xcf, 0xfa, 0xed, 0xfe],
-            [0xfe, 0xed, 0xfa, 0xce], [0xfe, 0xed, 0xfa, 0xcf],
-            [0xca, 0xfe, 0xba, 0xbe], [0xbe, 0xba, 0xfe, 0xca],
-            [0xca, 0xfe, 0xba, 0xbf], [0xbf, 0xba, 0xfe, 0xca],
-        ]
-        guard data.count >= 4, magics.contains(Array(data.prefix(4))) else { return data }
-        let temporary = FileManager.default.temporaryDirectory
-            .appendingPathComponent("inkflow-quality-macho-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try data.write(to: temporary, options: .atomic)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        process.arguments = ["--remove-signature", temporary.path]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw Failure("Cannot canonicalize Mach-O code signature: \(path)")
-        }
-        let validation = Process()
-        validation.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        validation.arguments = ["lipo", "-info", temporary.path]
-        validation.standardOutput = FileHandle.nullDevice
-        validation.standardError = FileHandle.nullDevice
-        try validation.run()
-        validation.waitUntilExit()
-        guard validation.terminationStatus == 0 else {
-            throw Failure("Invalid Mach-O while calculating bundle identity: \(path)")
-        }
-        return try Data(contentsOf: temporary)
     }
 
     private static func git(_ arguments: [String], root: URL) throws -> Data {

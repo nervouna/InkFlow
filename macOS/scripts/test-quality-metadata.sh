@@ -23,9 +23,6 @@ printf 'Core/Sources/InkFlowRime/Engine.swift\nCore/Sources/InkFlowDomain/VoiceL
 printf 'Rime/ranking.yaml\n' > "$repo/macOS/Quality/ranking-resources.txt"
 printf 'actual bundled ranking content\n' > "$app/Contents/Resources/Rime/ranking.yaml"
 cp /usr/bin/true "$app/Contents/MacOS/InkFlow"
-printf 'int inkflow_fixture(void) { return 1; }\n' > "$fixture/nested.c"
-xcrun clang -arch arm64 -dynamiclib -install_name @rpath/librime.1.dylib \
-  "$fixture/nested.c" -o "$app/Contents/Frameworks/librime.1.dylib"
 chmod +x "$app/Contents/MacOS/InkFlow"
 git -C "$repo" init -q
 git -C "$repo" config user.name 'InkFlow Tests'
@@ -37,89 +34,8 @@ source macOS/scripts/swift-package.sh
 build_swift_product quality-build-metadata build/quality-build-metadata release
 build/quality-build-metadata "$repo" "$app"
 cp "$app/Contents/Resources/QualityBuild.json" "$fixture/first.json"
-build/quality-build-metadata "$repo" "$app" --verify
-for binary in "$app/Contents/Frameworks/librime.1.dylib" "$app/Contents/MacOS/InkFlow"; do
-  codesign --force --options runtime --timestamp=none --sign - "$binary"
-done
-codesign --force --options runtime --timestamp=none --sign - "$app"
-codesign --verify --deep --strict "$app"
 build/quality-build-metadata "$repo" "$app"
-resigned_hash=$(plutil -extract bundleSHA256 raw "$app/Contents/Resources/QualityBuild.json")
-cp "$fixture/first.json" "$app/Contents/Resources/QualityBuild.json"
-if [[ "$resigned_hash" == "$(plutil -extract bundleSHA256 raw "$fixture/first.json")" ]]; then
-  build/quality-build-metadata "$repo" "$app" --verify
-elif build/quality-build-metadata "$repo" "$app" --verify > "$fixture/re-signed-ordinary.log" 2>&1; then
-  echo 'FAIL: ordinary verification accepted changed canonical bundle bytes' >&2
-  exit 1
-fi
-build/quality-build-metadata "$repo" "$app" --verify-signed
-
-plutil -replace bundleSHA256 -string mismatched "$app/Contents/Resources/QualityBuild.json"
-if build/quality-build-metadata "$repo" "$app" --verify > "$fixture/mismatched-bundle.log" 2>&1; then
-  echo 'FAIL: ordinary verification accepted a mismatched bundle digest' >&2
-  exit 1
-fi
-build/quality-build-metadata "$repo" "$app" --verify-signed
-cp "$fixture/first.json" "$app/Contents/Resources/QualityBuild.json"
-
-cp "$app/Contents/Resources/QualityBuild.json" "$fixture/signed.json"
-reject_signed_metadata() {
-  local label=$1
-  if build/quality-build-metadata "$repo" "$app" --verify-signed > "$fixture/signed-$label.log" 2>&1; then
-    echo "FAIL: signed verification accepted $label metadata" >&2
-    exit 1
-  fi
-  cp "$fixture/signed.json" "$app/Contents/Resources/QualityBuild.json"
-}
-for field in sourceRevision sourceTreeSHA256 sourceDirty bundledResourcesSHA256 \
-  rankingSourceSHA256 rankingResourcesSHA256 appVersion appBuild; do
-  case "$field" in
-    sourceDirty) plutil -replace "$field" -bool true "$app/Contents/Resources/QualityBuild.json" ;;
-    *) plutil -replace "$field" -string mismatched "$app/Contents/Resources/QualityBuild.json" ;;
-  esac
-  reject_signed_metadata "mismatched-$field"
-done
-for kind in integer string null missing; do
-  case "$kind" in
-    integer) plutil -replace sourceDirty -integer 0 "$app/Contents/Resources/QualityBuild.json" ;;
-    string) plutil -replace sourceDirty -string false "$app/Contents/Resources/QualityBuild.json" ;;
-    null) plutil -replace sourceDirty -json null "$app/Contents/Resources/QualityBuild.json" ;;
-    missing) plutil -remove sourceDirty "$app/Contents/Resources/QualityBuild.json" ;;
-  esac
-  reject_signed_metadata "sourceDirty-$kind"
-done
-for kind in integer null missing; do
-  case "$kind" in
-    integer) plutil -replace bundleSHA256 -integer 0 "$app/Contents/Resources/QualityBuild.json" ;;
-    null) plutil -replace bundleSHA256 -json null "$app/Contents/Resources/QualityBuild.json" ;;
-    missing) plutil -remove bundleSHA256 "$app/Contents/Resources/QualityBuild.json" ;;
-  esac
-  reject_signed_metadata "bundleSHA256-$kind"
-done
-plutil -insert unexpected -string value "$app/Contents/Resources/QualityBuild.json"
-reject_signed_metadata extra-key
-printf '{' > "$app/Contents/Resources/QualityBuild.json"
-reject_signed_metadata malformed-json
-printf 'simulated stapled notarization ticket\n' > "$app/Contents/CodeResources"
-build/quality-build-metadata "$repo" "$app" --verify-signed
-build/quality-build-metadata "$repo" "$app"
-for field in sourceRevision sourceTreeSHA256 sourceDirty bundledResourcesSHA256 \
-  rankingSourceSHA256 rankingResourcesSHA256 appVersion appBuild; do
-  [[ "$(plutil -extract "$field" raw "$fixture/first.json")" == \
-     "$(plutil -extract "$field" raw "$app/Contents/Resources/QualityBuild.json")" ]] || fail
-done
-cp "$app/Contents/Resources/QualityBuild.json" "$fixture/current-layout.json"
-build/quality-build-metadata "$repo" "$app"
-cmp "$fixture/current-layout.json" "$app/Contents/Resources/QualityBuild.json"
-build/quality-build-metadata "$repo" "$app" --verify
-cp "$app/Contents/MacOS/InkFlow" "$fixture/unchanged-executable"
-printf 'modified executable bytes\n' > "$app/Contents/MacOS/InkFlow"
-if build/quality-build-metadata "$repo" "$app" --verify > "$fixture/changed-payload.log" 2>&1; then
-  echo 'FAIL: ordinary verification accepted changed executable bytes' >&2
-  exit 1
-fi
-cp "$fixture/unchanged-executable" "$app/Contents/MacOS/InkFlow"
-build/quality-build-metadata "$repo" "$app" --verify
+cmp "$fixture/first.json" "$app/Contents/Resources/QualityBuild.json"
 source_hash=$(plutil -extract sourceTreeSHA256 raw "$fixture/first.json")
 ranking_source=$(plutil -extract rankingSourceSHA256 raw "$fixture/first.json")
 ranking_resources=$(plutil -extract rankingResourcesSHA256 raw "$fixture/first.json")
@@ -216,36 +132,5 @@ for invalid in missing duplicate nonexistent; do
   fi
   cp "$fixture/resources.manifest" "$repo/macOS/Quality/ranking-resources.txt"
 done
-printf '\317\372\355\376broken Mach-O\n' > "$app/Contents/Resources/broken-macho.bin"
-if build/quality-build-metadata "$repo" "$app" > "$fixture/broken-macho.log" 2>&1; then
-  echo 'FAIL: invalid Mach-O signature canonicalization was accepted' >&2
-  exit 1
-fi
-rm "$app/Contents/Resources/broken-macho.bin"
-
-sparkle_fixture="$app/Contents/Frameworks/Sparkle.framework"
-mkdir -p "$sparkle_fixture/Versions/B"
-printf 'fixture Sparkle framework payload\n' > "$sparkle_fixture/Versions/B/Sparkle"
-ln -s B "$sparkle_fixture/Versions/Current"
-ln -s Versions/Current/Sparkle "$sparkle_fixture/Sparkle"
-build/quality-build-metadata "$repo" "$app"
-cp "$app/Contents/Resources/QualityBuild.json" "$fixture/sparkle-symlinks.json"
-build/quality-build-metadata "$repo" "$app" --verify
-sparkle_hash=$(plutil -extract bundleSHA256 raw "$fixture/sparkle-symlinks.json")
-rm "$sparkle_fixture/Sparkle"
-ln -s Versions/B/Sparkle "$sparkle_fixture/Sparkle"
-build/quality-build-metadata "$repo" "$app"
-[[ "$sparkle_hash" != "$(plutil -extract bundleSHA256 raw "$app/Contents/Resources/QualityBuild.json")" ]] || fail
-rm "$sparkle_fixture/Sparkle"
-ln -s ../../../../../../outside "$sparkle_fixture/Sparkle"
-if build/quality-build-metadata "$repo" "$app" > "$fixture/escaping-sparkle-link.log" 2>&1; then
-  echo 'FAIL: escaping Sparkle.framework symlink was accepted' >&2
-  exit 1
-fi
-grep -Fq 'Unsafe or broken Sparkle.framework symlink' "$fixture/escaping-sparkle-link.log"
-rm "$sparkle_fixture/Sparkle"
-ln -s Versions/Current/Sparkle "$sparkle_fixture/Sparkle"
-cp "$fixture/sparkle-symlinks.json" "$app/Contents/Resources/QualityBuild.json"
-build/quality-build-metadata "$repo" "$app" --verify
-echo 'PASS quality build metadata: deterministic layered hashes, AI boundary, and fail-closed manifests'
+echo 'PASS quality build metadata: layered hashes, AI boundary and fail-closed manifests'
 

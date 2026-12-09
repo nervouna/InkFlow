@@ -43,13 +43,6 @@ cat > "$repo/Core/scripts/prepare-rime.sh" <<'STUB'
 #!/bin/bash
 bash Core/scripts/prepare-chinese.sh --sources-only
 STUB
-cat > "$repo/macOS/scripts/quality-metadata.sh" <<'STUB'
-#!/bin/bash
-output="$1/Contents/Resources/QualityBuild.json"
-mkdir -p "$(dirname "$output")"
-printf '{"sourceRevision":"fixture","sourceDirty":false,%s}\n' \
-  '"sourceTreeSHA256":"source-sha","bundleSHA256":"bundle-sha"' > "$output"
-STUB
 cat > "$repo/macOS/scripts/build-icon.sh" <<'STUB'
 #!/bin/bash
 mkdir -p build; printf icon > build/AppIcon.icns
@@ -62,7 +55,13 @@ cat > "$repo/macOS/scripts/swift-package.sh" <<'STUB'
 swiftpm_scratch="$PWD/build/swiftpm"
 build_swift_product() {
   if [[ "$1" == quality-build-metadata ]]; then
-    printf '#!/bin/bash\nexit 0\n' > "$2"
+    cat > "$2" <<'TOOL'
+#!/bin/bash
+output="$2/Contents/Resources/QualityBuild.json"
+mkdir -p "$(dirname "$output")"
+printf '{"sourceRevision":"fixture","sourceDirty":false,%s}\n' \
+  '"sourceTreeSHA256":"source-sha","bundleSHA256":"bundle-sha"' > "$output"
+TOOL
     chmod +x "$2"; return
   fi
   [[ "${FAIL_APP_BUILD:-0}" != 1 ]] || return 19

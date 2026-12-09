@@ -8,8 +8,5 @@ The ranking source digest uses exact bytes of the audited sources from
 recorded ranking fingerprint even when it leaves the executable policy unchanged. Do not interpret
 a fingerprint change from those edits as a change in ranking accuracy.
 
-Ordinary metadata verification compares the complete bundle digest after removing embedded
-signatures and excluding signature artifacts. Re-signing can also change Mach-O layout beyond the
-removed blobs. Signed metadata verification keeps the source, resource, ranking, version and build
-checks. The release caller runs separate signature verification. Verifying the signed executable
-payload against the build output is tracked separately. [Issue #233](https://github.com/nervouna/InkFlow/issues/233)
+`build.sh` writes `QualityBuild.json` once, before signing. Nothing re-verifies it: `bundleSHA256`
+describes the unsigned build output and stays as recorded after release signing.

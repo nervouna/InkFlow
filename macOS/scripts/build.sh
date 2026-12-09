@@ -49,7 +49,7 @@ ditto "$sparkle_framework_source" "$app/Contents/Frameworks/Sparkle.framework"
 bash macOS/scripts/build-dictionary-worker.sh "$app/Contents/MacOS/InkFlowDictionaryWorker"
 build_swift_product InkFlowUpdater "$app/Contents/MacOS/InkFlowUpdater" release
 bash macOS/scripts/prepare-packaged-cache.sh "$app"
-INKFLOW_SKIP_SWIFTPM_BUILD=1 bash macOS/scripts/quality-metadata.sh "$app"
+build/quality-build-metadata "$PWD" "$app"
 if [[ -e "$target" ]]; then mv "$target" "$previous"; fi
 mv "$app" "$target"
 installed=true
