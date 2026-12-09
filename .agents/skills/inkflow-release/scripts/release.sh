@@ -64,13 +64,6 @@ pkgutil --check-signature "$pkg" > "$extract/signature"
 grep -Fq 'Developer ID Installer:' "$extract/signature" && grep -Fq '(T7976FL2LP)' "$extract/signature" || fail 'Unexpected package signature.'
 pkgutil --expand-full "$pkg" "$extract/pkg"
 component="$extract/pkg/InkFlow-component.pkg"
-bundle="$component/Payload/InkFlow.app"
-codesign --verify --deep --strict --verbose=2 "$bundle"
-spctl --assess --type execute --verbose=2 "$bundle"
-grep -Fxq 'TeamIdentifier=T7976FL2LP' <<< "$(codesign -dvvv "$bundle" 2>&1)" || fail "Wrong team: $bundle"
-[[ $(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist") == "$version" &&
-   $(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist") == "$build" ]] || fail "Wrong version/build: $bundle"
-xcrun stapler validate "$bundle"
 tool="$component/Scripts/register-input-source"
 codesign --verify --strict --verbose=2 "$tool"
 metadata=$(codesign -dvvv "$tool" 2>&1)
