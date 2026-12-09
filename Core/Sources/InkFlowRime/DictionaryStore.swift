@@ -283,7 +283,10 @@ package struct IFDictionaryStore: Sendable {
         return directory
     }
     package func bundled(_ resources: URL) throws -> IFDictionaryDescriptor {
-        .init(version: nil, manifest: try validatedManifest(at: resources), sharedData: resources, cache: nil)
+        let manifest = try IFDictionaryFiles.decode(IFDictionaryManifest.self,
+            at: IFDictionaryFiles.child(IFDictionaryManifest.filename, in: resources))
+        try Self.validateMetadata(manifest)
+        return .init(version: nil, manifest: manifest, sharedData: resources, cache: nil)
     }
     package func beginActivation(_ version: IFDictionaryVersion) throws {
         _ = try resolve(version, fingerprint: version.runtimeFingerprint)

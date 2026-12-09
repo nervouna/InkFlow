@@ -26,6 +26,7 @@ package enum IFPackagedCacheToolBootstrap {
                 to: cache.appendingPathComponent(IFPackagedCache.filename))
         }
         _ = try IFPackagedCache.descriptor(resources: resources)
+        try IFPackagedCache.verify(resources: resources)
         let before = try IFPackagedCache.compiledHashes(cache)
         let probeRoot = scratch.appendingPathComponent("probe")
         try fm.createDirectory(at: probeRoot, withIntermediateDirectories: false)
