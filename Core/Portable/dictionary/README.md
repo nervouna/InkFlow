@@ -48,7 +48,10 @@ The test script compiles and links a C consumer on both desktops. This proves th
 `catalog.json` is the one pinned copy of the production catalog: checks reject drift from it, so update it by hand when the catalog changes.
 
 The parser preserves Foundation's whitespace character sets. Spelling profiles omit the legacy source's
-consonant-only syllables so syllable coverage leaves abbreviations available.
+consonant-only syllables so syllable coverage leaves abbreviations available. The doubled-initial typo rule
+(`nnihao`) is an abbreviation, not a fuzz: a doubled n, g or r can also end the previous syllable, and librime drops
+abbreviation spellings whenever a full or fuzzy reading covers the input, so `henniubi` stays `hen niu bi`. It runs
+after the other typo rules because a later fuzz would turn it back into a fuzzy spelling.
 
 Two details are deliberately preserved:
 

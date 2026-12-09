@@ -67,10 +67,10 @@ pub fn spelling(dictionary: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
             rules.extend([
                 "derive/^(.*)$/~$1/".to_owned(),
                 "fuzz/^~([zcs])h/~h$1/".to_owned(),
-                "fuzz/^~([bpmfdtnlgkhjqxrzcsyw])(?=[a-z])/~$1$1/".to_owned(),
                 "fuzz/^~(.*)([aeiou])ng$/~$1$2gn/".to_owned(),
                 "fuzz/^~(.*)ao$/~$1oa/".to_owned(),
                 "fuzz/^~(.*)([iu])a(o|ng?)?$/~$1a$2$3/".to_owned(),
+                "abbrev/^~([bpmfdtnlgkhjqxrzcsyw])(?=[a-z])/~$1$1/".to_owned(),
                 format!(
                     "erase/^~({})$/",
                     legal.into_iter().collect::<Vec<_>>().join("|")
