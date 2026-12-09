@@ -15,8 +15,8 @@ A Pinyin input method for macOS that runs on your Mac: full and abbreviated Piny
 
 ## Status
 
-- Used daily by its author and released weekly. Requires an Apple Silicon Mac with macOS 26 or later.
-- The interface is in Simplified Chinese only.
+- Used daily by its author and updated often. Requires an Apple Silicon Mac with macOS 26 or later.
+- Settings and other interface text are in Simplified Chinese only.
 - The installer is signed and notarized; once installed, InkFlow updates itself.
 - Bug reports and fixes are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as [SECURITY.md](SECURITY.md) describes.
 
@@ -50,7 +50,7 @@ Open Settings from 打开设置 (Open Settings) in the input menu. Dictation det
 
 Your dictionary, custom phrases, settings and quality records stay in `~/Library/Application Support/InkFlow/` and are never uploaded.
 
-- **Quality records** help tune candidate ranking. By default they hold no typed text: candidate ranks, timings and hashes of the chosen words made with a key that never leaves the Mac, kept for 28 days. Pause, clear, export or opt into text capture under 数据 (Data) in Settings. The export format is in [QUALITY-EXPORT.md](macOS/QUALITY-EXPORT.md).
+- **Quality records** help tune candidate ranking. By default they hold no typed text: candidate ranks, timings and hashes of the chosen words (made with a key that never leaves the Mac) are kept for 28 days, and text-free learning events for 90 days. Pause, clear, export or opt into text capture under 数据 (Data) in Settings. The export format is in [QUALITY-EXPORT.md](macOS/QUALITY-EXPORT.md).
 - **Network**: update and dictionary checks go to GitHub; macOS may download speech assets the first time Chinese dictation is prepared; 反馈 (Feedback) in Settings opens a prefilled GitHub issue in your browser for you to submit or discard.
 - **AI services** are off by default. With 智能预测 (Smart Prediction) on, the current Pinyin and a little text around the cursor go to the service you configured; with 语音润色 (Dictation Polishing) on, the transcribed text does. API keys stay in the Keychain.
 
@@ -83,4 +83,7 @@ Every release carries `InkFlow-<version>-<build>-dictionary-source.tar.gz` with 
 
 ## Development
 
-`bash macOS/scripts/build.sh` builds a development copy and `bash macOS/scripts/install.sh --developer-id` installs it. Repository conventions are in [AGENTS.md](AGENTS.md); [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks.
+`bash macOS/scripts/build.sh` builds a development copy and `bash macOS/scripts/install.sh --developer-id` installs it. Repository conventions are in [AGENTS.md](AGENTS.md); [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks. Further documents (some in Chinese):
+
+- [Input source lifecycle](macOS/Docs/InputSourceLifecycle.md), [build metadata](macOS/Docs/BuildMetadata.md), [release process](.agents/skills/inkflow-release/SKILL.md)
+- [Shared dictionary preparation](docs/shared-dictionary-preparation.md), [black-box benchmark](macOS/Experiments/BlackBoxBenchmark/README.md)
