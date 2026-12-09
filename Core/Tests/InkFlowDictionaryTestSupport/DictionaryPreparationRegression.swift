@@ -29,12 +29,22 @@ package struct DictionaryPreparationRegression: Sendable {
     func runtimeFingerprintTests(root: URL, runtime: IFDictionaryRuntime) throws {
         let fingerprintRoot = root.appendingPathComponent("runtime")
         try FileManager.default.copyItem(at: runtime.resources, to: fingerprintRoot)
+        let metadata = root.appendingPathComponent(IFDictionaryRuntime.buildMetadataFilename)
+        try FileManager.default.copyItem(at: runtime.resources.deletingLastPathComponent()
+            .appendingPathComponent(IFDictionaryRuntime.buildMetadataFilename), to: metadata)
         let changedRuntime = IFDictionaryRuntime(resources: fingerprintRoot, helper: runtime.helper, libraries: runtime.libraries)
         let before = try changedRuntime.fingerprint()
         try Data("different dictionary".utf8).write(to: fingerprintRoot.appendingPathComponent(IFDictionaryCatalog.dictionaryFilename))
-        check(try changedRuntime.fingerprint() == before, "Chinese content separate from runtime fingerprint")
-        try Data("changed corrections".utf8).write(to: fingerprintRoot.appendingPathComponent(IFDictionaryCatalog.correctionsFilename))
-        check(try changedRuntime.fingerprint() != before, "Corrections invalidate runtime")
+        check(try changedRuntime.fingerprint() == before, "Resources are identified by the build, not re-hashed")
+        try Data("{\"appBuild\":\"next\"}".utf8).write(to: metadata)
+        check(try changedRuntime.fingerprint() != before, "Another build invalidates the runtime")
+        try FileManager.default.removeItem(at: metadata)
+        do {
+            _ = try changedRuntime.fingerprint()
+            check(false, "A runtime without build metadata has no fingerprint")
+        } catch let error as IFDictionaryUpdateError {
+            check(error.code == "runtime-fingerprint", "Missing build metadata code")
+        }
     }
     func workerSuccess(root: URL, runtime: IFDictionaryRuntime, repository: URL, fingerprint: String) async throws {
         let user = root.appendingPathComponent("real-worker")

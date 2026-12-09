@@ -259,6 +259,9 @@ private final class StartupFactory: @unchecked Sendable {
         let cache = resources.deletingLastPathComponent().appendingPathComponent(IFPackagedCache.directory)
         try fm.createDirectory(at: resources.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: runtime.resources, to: resources)
+        let metadata = IFDictionaryRuntime.buildMetadataFilename
+        try fm.copyItem(at: runtime.resources.deletingLastPathComponent().appendingPathComponent(metadata),
+                        to: resources.deletingLastPathComponent().appendingPathComponent(metadata))
         try fm.copyItem(at: runtime.resources.deletingLastPathComponent().appendingPathComponent(IFPackagedCache.directory), to: cache)
         let descriptor = try IFPackagedCache.descriptor(resources: resources)
         let before = try IFDictionaryFiles.hashes(in: cache)

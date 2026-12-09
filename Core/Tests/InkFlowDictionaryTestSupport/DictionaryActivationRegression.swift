@@ -254,8 +254,10 @@ package struct DictionaryActivationRegression: Sendable {
 
     @MainActor func missingFingerprintRetry(root: URL, runtime: IFDictionaryRuntime) async throws {
         let isolatedRuntime = try copyRuntime(runtime, root.appendingPathComponent("missing-helper-runtime"))
-        let held = isolatedRuntime.helper.appendingPathExtension("held")
-        try FileManager.default.moveItem(at: isolatedRuntime.helper, to: held)
+        let metadata = isolatedRuntime.resources.deletingLastPathComponent()
+            .appendingPathComponent(IFDictionaryRuntime.buildMetadataFilename)
+        let held = metadata.appendingPathExtension("held")
+        try FileManager.default.moveItem(at: metadata, to: held)
         let base = try backend(root.appendingPathComponent("missing-fingerprint-user"), runtime: isolatedRuntime)
         var services = base.services
         services.check = { _ in .init(sources: [], hasUpdate: false) }
@@ -263,19 +265,20 @@ package struct DictionaryActivationRegression: Sendable {
             now: { Date(timeIntervalSince1970: 1500) })
         service.presentationOpened(); service.bootstrap()
         check(service.engineAvailable && !service.canCheck && service.canRetry && service.failure != nil,
-              "Missing helper fingerprint disables updates while bundled input remains available")
+              "Missing build metadata disables updates while bundled input remains available")
         let engine = IFEngine()!; type(engine, "nihao")
         let composition = engine.snapshot(), original = service.active!
-        try FileManager.default.moveItem(at: held, to: isolatedRuntime.helper)
+        try FileManager.default.moveItem(at: held, to: metadata)
         service.retry(); await until("Missing fingerprint recovered") { !service.isBusy }
         check(service.engineAvailable && service.canCheck && !service.canRetry && service.failure == nil,
-              "Restored helper fingerprint re-enables updates after background retry")
+              "Restored build metadata re-enables updates after background retry")
         check(engine.snapshot() == composition && service.active?.manifest.contentVersion == original.manifest.contentVersion &&
               service.active?.activatedAt == original.activatedAt, "Fingerprint recovery preserves composing engine and confirmed metadata")
         service.checkForUpdates(); await until("Check enabled after fingerprint retry") { !service.isBusy }
         check(service.activity == .upToDate && engine.snapshot() == composition, "Recovered checking works without replacing active composition")
         engine.clear(); IFEngine.stop()
-        print("PASS missing fingerprint: absent bundled helper -> usable input/disabled updates, restored helper -> background retry/check with composition/date preserved")
+        print("PASS missing fingerprint: absent build metadata -> usable input/disabled updates, "
+            + "restored metadata -> background retry/check with composition/date preserved")
     }
 
     @MainActor func coordinatorLifecycle(root: URL, runtime: IFDictionaryRuntime, template: IFDictionaryDescriptor) async throws {
@@ -659,6 +662,11 @@ package struct DictionaryActivationRegression: Sendable {
         var bytes = try Data(contentsOf: lua); bytes.append(Data("\n-- isolated current application marker\n".utf8)); try bytes.write(to: lua)
         let corrections = currentRuntime.resources.appendingPathComponent(IFDictionaryCatalog.correctionsFilename)
         var policy = try Data(contentsOf: corrections); policy.append(Data("\n# isolated current correction policy\n".utf8)); try policy.write(to: corrections)
+        let buildMetadata = currentRuntime.resources.deletingLastPathComponent()
+            .appendingPathComponent(IFDictionaryRuntime.buildMetadataFilename)
+        var build = try Data(contentsOf: buildMetadata)
+        build.append(Data("\n".utf8))
+        try build.write(to: buildMetadata)
         let rebuilds = TestBox(0)
         var services = base.services
         services.rebuild = { candidate, inert in
