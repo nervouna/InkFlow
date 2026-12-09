@@ -861,7 +861,7 @@ package enum EngineRegression {
         city.select(cityIndex)
         check(city.takeCommit() == "北京")
         for (input, expected) in [("nihao", "你好"), ("zhidao", "知道"), ("shanghai", "伤害"),
-                                  ("jinnian", "今年"), ("nannv", "男女"), ("tiananmen", "天安门"),
+                                  ("jinnian", "今年"), ("nannv", "男女"), ("henniubi", "很牛逼"), ("tiananmen", "天安门"),
                                   ("xi'an", "西安"), ("womenlai", "我们来"), ("womenlia", "我们俩"),
                                   ("xianzaiwomenlai", "现在我们来")] {
             let engine = IFEngine()!
