@@ -25,7 +25,6 @@ directory for charts unless the user requests a durable artifact.
 Use calendar date as the primary axis and app versions as annotations. The routine series uses the applicable
 measurement fingerprint and never pools rates across fingerprints. Call it “统计口径” in user-facing reports.
 Read [interpretation](references/interpretation.md) before reporting rates or comparing configurations.
-The SQL in `scripts/quality.py` defines every counter; `quality.py COMMAND --help` lists the options.
 
 ## Other questions
 
