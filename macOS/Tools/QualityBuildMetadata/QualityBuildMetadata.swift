@@ -20,7 +20,7 @@ struct QualityBuildMetadataTool {
         let identity = try buildIdentity(root: root)
         let app = URL(fileURLWithPath: CommandLine.arguments[2]).standardizedFileURL
         let resources = app.appendingPathComponent("Contents/Resources")
-        let output = resources.appendingPathComponent("QualityBuild.json")
+        let output = resources.appendingPathComponent(IFDictionaryRuntime.buildMetadataFilename)
         let resourceFiles = try files(root: resources, excluding: output)
         let bundleFiles = try files(root: app, excluding: output)
         let rankingSources = try manifest(root.appendingPathComponent("macOS/Quality/ranking-sources.txt"), root: root,

@@ -223,8 +223,9 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
         return nil
     }
 
+    private func owners(_ target: URL) -> [URL] { [target] + (legacy.map { [$0] } ?? []) }
     private func owned(_ path: String, target: URL) -> Bool {
-        Self.owns(path: path, target: target) || legacy.map { Self.owns(path: path, target: $0) } == true
+        owners(target).contains { Self.owns(path: path, target: $0) }
     }
 
     package func installedPIDs(at target: URL) throws -> [Int32] {
@@ -254,8 +255,7 @@ extension NSRunningApplication: IFTrialInstalledProcess {}
             if IFInstallationProcessLifecycle.hasExited(applicationTerminated: app.isTerminated, processID: pid) { continue }
             let cachedPath = (app.executableURL ?? app.bundleURL)?.path
             let live = processPath(pid)
-            let owners = [target] + (legacy.map { [$0] } ?? [])
-            guard owners.contains(where: {
+            guard owners(target).contains(where: {
                 Self.ownsRunningProcess(executablePath: live, cachedPath: cachedPath, target: $0) == true
             }) else {
                 throw IFInputError.unavailable("process \(pid) identity changed before termination; installation unchanged")
