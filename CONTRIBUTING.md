@@ -16,7 +16,7 @@ Security problems go through [SECURITY.md](SECURITY.md), not issues.
 bash scripts/check.sh
 ```
 
-and the tests for the part you changed: `bash Core/Portable/test.sh` for the shared core, `bash Core/scripts/test.sh` for the Swift core, `bash macOS/scripts/test.sh --help` for the macOS test units. CI runs the same checks.
+and the tests AGENTS.md lists for the part you changed. CI runs the same checks.
 
 Changes to ranking need evidence from paired replay, as AGENTS.md describes; a change that only looks better on a few examples will not be merged.
 
@@ -24,5 +24,4 @@ Changes to ranking need evidence from paired replay, as AGENTS.md describes; a c
 
 - Commit messages follow lowercase [Conventional Commits](https://www.conventionalcommits.org/): `fix(dictionary): …`, `docs: …`.
 - The PR body must reference an issue with `Fixes #N` or `Refs #N`; CI checks this.
-- The template's delivery record is for the maintainer; leave it empty.
-- Keep a pull request to one change. Untouched code keeps its formatting.
+- Keep a pull request to one change.

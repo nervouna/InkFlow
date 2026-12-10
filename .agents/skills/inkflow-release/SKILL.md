@@ -32,8 +32,6 @@ release_scripts=.agents/skills/inkflow-release/scripts
 
 1. **Preflight.** On a clean checkout at `origin/main`, run `git fetch origin --tags` and fast-forward only. Confirm
    the proposed tag is free. Run `gh auth status` and `bash "$release_scripts/check-credentials.sh"`.
-   `gh api repos/nervouna/InkFlow/releases/latest --jq .tag_name` must start with `v`; if not, restore it first
-   with `gh release edit <latest macOS tag> --latest`.
 2. **Bump.** Set `bump` to the selected component and run `bash "$release_scripts/bump-version.sh" "$bump"`.
    Verify the resulting version. Commit only `macOS/Info.plist` as `chore(release): vX.Y.Z (build N)`.
 3. **Verify once.** Run `bash macOS/scripts/release-verification.sh`. If a unit fails, fix and commit the change

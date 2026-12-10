@@ -135,7 +135,6 @@ private final class InkFlowSparkleUpdaterHost {
     let updater: SPUUpdater
     private let driver: InkFlowUpdateUserDriver
     private let delegate: InkFlowSparkleUpdaterDelegate
-    private let updates: IFHelperUpdates
 
     init(problems: IFUpdateProblemStore) {
         let delegate = InkFlowSparkleUpdaterDelegate()
@@ -153,7 +152,6 @@ private final class InkFlowSparkleUpdaterHost {
         self.delegate = delegate
         self.driver = driver
         self.updater = updater
-        self.updates = updates
     }
 
     func start() {

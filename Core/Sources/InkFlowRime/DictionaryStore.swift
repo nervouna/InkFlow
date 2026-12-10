@@ -24,7 +24,8 @@ package enum IFDictionaryFiles {
         }
         return url
     }
-    package static func hashes(in root: URL, excluding: Set<String> = [], didHashFile: @Sendable (URL) -> Void = { _ in }) throws -> [String: String] {
+    package static func hashes(in root: URL,
+                               didHashFile: @Sendable (URL) -> Void = { _ in }) throws -> [String: String] {
         let root = try canonical(root)
         guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
             throw IFDictionaryUpdateError(.prepare, "missing-resources")
@@ -34,7 +35,7 @@ package enum IFDictionaryFiles {
             let relative = String(try canonical(file).path.dropFirst(root.path.count + 1))
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true else { throw IFDictionaryUpdateError(.prepare, "symlink-resource", file: relative) }
-            if values.isRegularFile == true, !excluding.contains(relative) {
+            if values.isRegularFile == true {
                 result[relative] = try hash(file, didHashFile: didHashFile)
             }
         }
