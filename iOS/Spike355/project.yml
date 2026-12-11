@@ -1,0 +1,87 @@
+# Throwaway measurement harness for spike #355. Never merged.
+name: Spike355
+options:
+  bundleIdPrefix: io.damao.inkflow.spike355
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: T7976FL2LP
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SPIKE_COMMIT: unknown
+packages:
+  MLXAudio:
+    url: https://github.com/Blaizzy/mlx-audio-swift.git
+    revision: ea001a1087a813abd1d73d7267fb9f807bddb319
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    revision: 21da845be254c736aa7f02e68e0b5e129f8deb6f
+targets:
+  Spike355:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Spike355
+        SpikeCommit: $(SPIKE_COMMIT)
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: The spike keyboard records your voice to measure in-keyboard capture.
+        NSSpeechRecognitionUsageDescription: The spike measures Apple on-device transcription.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.damao.inkflow.spike355]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.spike355
+    dependencies:
+      - target: Keyboard
+      - package: MLXAudio
+        product: MLXAudioSTT
+      - package: MLXAudio
+        product: MLXAudioCore
+      - package: FluidAudio
+        product: FluidAudio
+  Keyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Spike355
+        SpikeCommit: $(SPIKE_COMMIT)
+        NSMicrophoneUsageDescription: The spike keyboard records your voice to measure in-keyboard capture.
+        NSSpeechRecognitionUsageDescription: The spike measures Apple on-device transcription.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hans
+            RequestsOpenAccess: true
+    entitlements:
+      path: Keyboard/Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.damao.inkflow.spike355]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.spike355.keyboard
+    dependencies:
+      - package: MLXAudio
+        product: MLXAudioSTT
+      - package: MLXAudio
+        product: MLXAudioCore
+      - package: FluidAudio
+        product: FluidAudio
