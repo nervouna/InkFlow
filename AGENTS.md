@@ -11,6 +11,7 @@ Goals that decide trade-offs, toward the fastest and most intelligent IME:
 - Offline Rime typing works without AI, downloads and telemetry. Network, disk and SQLite work stays off the
   key-event path.
 - Try existing Rime capabilities and configuration first for dictionary, learning and ranking changes.
+- No new platform or frontend without a device the owner types on every day.
 - Quality telemetry improves ranking and English mixing; it stays observational and free of secrets. AI stays off
   by default.
 
