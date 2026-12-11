@@ -7,6 +7,7 @@ import SwiftUI
 @main
 struct SpikeApp: App {
     init() {
+        _ = Spike.launch
         Spike.process = "app"
         Log.reportKilledStep()
     }
@@ -31,14 +32,14 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section("Setup") {
-                    LabeledContent("Microphone", value: String(describing: micStatus))
+                    LabeledContent("Microphone", value: micStatus == .granted ? "granted" : micStatus == .denied ? "denied" : "not asked")
                     Button("Request microphone") {
                         Task {
                             _ = await AVAudioApplication.requestRecordPermission()
                             micStatus = AVAudioApplication.shared.recordPermission
                         }
                     }
-                    LabeledContent("Speech recognition", value: String(describing: speechStatus.rawValue))
+                    LabeledContent("Speech recognition", value: speechStatus == .authorized ? "authorized" : speechStatus == .denied ? "denied" : "not asked")
                     Button("Request speech recognition") {
                         SFSpeechRecognizer.requestAuthorization { status in Task { @MainActor in speechStatus = status } }
                     }
@@ -105,23 +106,22 @@ struct ContentView: View {
 
     // MARK: Apple assets
 
-    private func refreshAppleAssets() async {
-        let transcriber = SpeechTranscriber(locale: AppleLive.locale, preset: .progressiveTranscription)
-        let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
-        let wanted = AppleLive.locale.identifier(.bcp47)
-        if supported.contains(wanted) {
-            appleAssets = "SpeechTranscriber: \(await AssetInventory.status(forModules: [transcriber]))"
-        } else {
-            let dictation = DictationTranscriber(locale: AppleLive.locale, preset: .progressiveLongDictation)
-            appleAssets = "zh not in SpeechTranscriber; Dictation: \(await AssetInventory.status(forModules: [dictation]))"
+    /// The same module choice as `AppleLive.prepare`.
+    private func appleModule() async -> (any SpeechModule, String) {
+        if let match = await SpeechTranscriber.supportedLocale(equivalentTo: AppleLive.locale) {
+            return (SpeechTranscriber(locale: match, preset: .progressiveTranscription), "SpeechTranscriber \(match.identifier(.bcp47))")
         }
+        let dictation = await DictationTranscriber.supportedLocale(equivalentTo: AppleLive.locale) ?? AppleLive.locale
+        return (DictationTranscriber(locale: dictation, preset: .progressiveLongDictation), "DictationTranscriber \(dictation.identifier(.bcp47))")
+    }
+
+    private func refreshAppleAssets() async {
+        let (module, name) = await appleModule()
+        appleAssets = "\(name): \(await AssetInventory.status(forModules: [module]))"
     }
 
     private func installAppleAssets() async {
-        let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
-        let module: any SpeechModule = supported.contains(AppleLive.locale.identifier(.bcp47))
-            ? SpeechTranscriber(locale: AppleLive.locale, preset: .progressiveTranscription)
-            : DictationTranscriber(locale: AppleLive.locale, preset: .progressiveLongDictation)
+        let (module, _) = await appleModule()
         do {
             appleAssets = "installing…"
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {

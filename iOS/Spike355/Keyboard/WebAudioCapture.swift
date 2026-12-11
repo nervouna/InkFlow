@@ -1,7 +1,4 @@
-// Adapted from stephancill/ios-keyboard-dictation (Sources/KeyboardDictationDemoKeyboard/WebAudioCapture.swift).
-// MIT License, Copyright (c) 2026 Stephan Cilliers. Permission is hereby granted, free of charge, to any person
-// obtaining a copy of this software, to deal in the Software without restriction, subject to including this
-// copyright notice. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+// Adapted from stephancill/ios-keyboard-dictation; license in LICENSE-ios-keyboard-dictation next to this file.
 // Change for #355: the "started" message carries JS stage timings (ms since startCapture was called).
 import UIKit
 import WebKit

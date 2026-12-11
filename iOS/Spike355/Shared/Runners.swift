@@ -15,6 +15,17 @@ enum Runners {
     static var qwenLoads = 0
     static var senseVoiceLoads = 0
 
+    /// 5 s, 15 s, then 5 s again: the first run includes warm-up (graph compile, TLS), the repeat does not.
+    static let clipRuns: [(seconds: Int, key: String)] = [(5, "5s"), (15, "15s"), (5, "5s_again")]
+
+    /// Loads of a model in this App Group across all processes; 1 means the first load since install.
+    static func lifetimeLoad(_ model: String) -> Int {
+        let defaults = UserDefaults(suiteName: Spike.group)
+        let count = (defaults?.integer(forKey: "loads.\(model)") ?? 0) + 1
+        defaults?.set(count, forKey: "loads.\(model)")
+        return count
+    }
+
     static func unload() {
         qwen = nil
         senseVoice = nil
@@ -31,11 +42,23 @@ enum Runners {
         do {
             if qwen == nil {
                 MLX.Memory.cacheLimit = 32 * 1_048_576
+                status("Qwen: MLX probe…")
+                Log.begin("qwen.mlx-probe")
+                let probeStart = now()
+                let probe = try withError {
+                    let value = MLXArray([1, 2, 3] as [Float]) * 2
+                    eval(value)
+                    return value.sum().item(Float.self)
+                }
+                fields["mlx_probe_ms"] = ms(now() - probeStart)
+                fields["mlx_probe_ok"] = probe == 12
+                Log.end()
                 status("Qwen: loading…")
                 Log.begin("qwen.load")
                 let start = now()
-                qwen = try await Qwen3ASRModel.fromModelDirectory(Spike.qwenDir)
+                qwen = try await withError { try await Qwen3ASRModel.fromModelDirectory(Spike.qwenDir) }
                 qwenLoads += 1
+                fields["lifetime_load"] = lifetimeLoad("qwen")
                 fields["load_ms"] = ms(now() - start)
                 fields["load_index_in_process"] = qwenLoads
                 fields["after_load_mb"] = mb(Memory.snapshot().footprint)
@@ -45,15 +68,16 @@ enum Runners {
                 fields["note"] = "model already loaded in this process"
             }
             guard let model = qwen else { return }
-            for seconds in [5, 15] {
-                status("Qwen: \(seconds) s clip…")
+            for (seconds, key) in clipRuns {
+                status("Qwen: \(key) clip…")
                 let samples = try WAV.samples(Spike.clip(seconds))
-                Log.begin("qwen.transcribe.\(seconds)s")
+                Log.begin("qwen.transcribe.\(key)")
                 let start = now()
-                let output = await Task.detached { model.generate(audio: MLXArray(samples), maxTokens: 512) }.value
-                fields["final_\(seconds)s_ms"] = ms(now() - start)
-                fields["text_\(seconds)s"] = output.text
-                fields["audio_\(seconds)s_s"] = round1(Double(samples.count) / Double(WAV.sampleRate))
+                let output = try await Task.detached {
+                    try withError { model.generate(audio: MLXArray(samples), maxTokens: 512) }
+                }.value
+                fields["final_\(key)_ms"] = ms(now() - start)
+                fields["text_\(key)"] = output.text
                 Log.end()
             }
             fields["mlx_peak_mb"] = mb(UInt64(MLX.Memory.peakMemory))
@@ -83,6 +107,7 @@ enum Runners {
                 let models = try await Task.detached { try SenseVoiceModels.load(from: Spike.senseVoiceDir, precision: .int8) }.value
                 senseVoice = SenseVoiceManager(models: models)
                 senseVoiceLoads += 1
+                fields["lifetime_load"] = lifetimeLoad("sensevoice")
                 fields["load_ms"] = ms(now() - start)
                 fields["load_index_in_process"] = senseVoiceLoads
                 fields["after_load_mb"] = mb(Memory.snapshot().footprint)
@@ -92,14 +117,14 @@ enum Runners {
                 fields["note"] = "model already loaded in this process"
             }
             guard let manager = senseVoice else { return }
-            for seconds in [5, 15] {
-                status("SenseVoice: \(seconds) s clip…")
+            for (seconds, key) in clipRuns {
+                status("SenseVoice: \(key) clip…")
                 let samples = try WAV.samples(Spike.clip(seconds))
-                Log.begin("sensevoice.transcribe.\(seconds)s")
+                Log.begin("sensevoice.transcribe.\(key)")
                 let start = now()
                 let text = try await manager.transcribe(audio: samples)
-                fields["final_\(seconds)s_ms"] = ms(now() - start)
-                fields["text_\(seconds)s"] = text
+                fields["final_\(key)_ms"] = ms(now() - start)
+                fields["text_\(key)"] = text
                 Log.end()
             }
             fields["ok"] = true
@@ -117,25 +142,28 @@ enum Runners {
     // MARK: Measurement 4: MiMo-V2.5-ASR cloud final pass
 
     static func runCloud(status: @escaping (String) -> Void) async {
-        guard let key = Secret.mimoKey, !key.isEmpty else {
+        guard let apiKey = Secret.mimoKey, !apiKey.isEmpty else {
             Log.record("4-cloud", ["ok": false, "error": "no MiMo key saved in the app"])
             return status("Cloud: save the MiMo key in the Spike355 app first")
         }
         var fields: [String: Any] = ["model": "mimo-v2.5-asr", "language": "auto", "stream": true]
         var ok = true
-        for seconds in [5, 15] {
-            status("Cloud: \(seconds) s clip on \(Net.shared.kind)…")
+        for (seconds, key) in clipRuns {
+            status("Cloud: \(key) clip on \(Net.shared.kind)…")
             do {
                 let wav = try WAV.data(Spike.clip(seconds))
-                let result = try await MiMo.transcribe(wav: wav, key: key)
-                fields["first_token_\(seconds)s_ms"] = result.firstToken.map(ms) ?? NSNull()
-                fields["final_\(seconds)s_ms"] = ms(result.final)
-                fields["http_\(seconds)s"] = result.status
-                fields["text_\(seconds)s"] = result.text
-                if result.status != 200 { ok = false; fields["body_\(seconds)s"] = String(result.raw.prefix(2000)) }
+                let result = try await MiMo.transcribe(wav: wav, key: apiKey)
+                fields["first_token_\(key)_ms"] = result.firstToken.map(ms) ?? NSNull()
+                fields["final_\(key)_ms"] = ms(result.final)
+                fields["http_\(key)"] = result.status
+                fields["text_\(key)"] = result.text
+                if result.status != 200 || result.text.isEmpty {
+                    ok = false
+                    fields["body_\(key)"] = String(result.raw.prefix(2000))
+                }
             } catch {
                 ok = false
-                fields["error_\(seconds)s"] = String(describing: error)
+                fields["error_\(key)"] = String(describing: error)
             }
         }
         fields["ok"] = ok
@@ -145,7 +173,7 @@ enum Runners {
 
     static func summary(_ name: String, _ fields: [String: Any]) -> String {
         if let error = fields["error"] { return "\(name) failed: \(error)" }
-        let parts = ["load_ms", "final_5s_ms", "final_15s_ms", "peak_mb"].compactMap { key -> String? in
+        let parts = ["load_ms", "final_5s_ms", "final_15s_ms", "final_5s_again_ms", "peak_mb"].compactMap { key -> String? in
             guard let value = fields[key], !(value is NSNull) else { return nil }
             return "\(key)=\(value)"
         }
@@ -242,21 +270,25 @@ final class AppleLive: @unchecked Sendable {
         do {
             let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
             let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }
-            let wanted = Self.locale.identifier(.bcp47)
+            let match = await SpeechTranscriber.supportedLocale(equivalentTo: Self.locale)
+            let dictationMatch = await DictationTranscriber.supportedLocale(equivalentTo: Self.locale)
             fields["speech_transcriber_available"] = SpeechTranscriber.isAvailable
-            fields["zh_supported_by_speech_transcriber"] = supported.contains(wanted)
-            fields["zh_installed_for_speech_transcriber"] = installed.contains(wanted)
+            fields["speech_transcriber_zh_locales"] = supported.filter { $0.hasPrefix("zh") || $0.hasPrefix("yue") }
+            fields["speech_transcriber_locale_count"] = supported.count
+            fields["speech_transcriber_installed"] = installed
+            fields["speech_transcriber_match"] = match?.identifier(.bcp47) ?? NSNull()
+            fields["dictation_match"] = dictationMatch?.identifier(.bcp47) ?? NSNull()
             let module: any SpeechModule
             let transcriberResults: AsyncThrowingStream<(String, Bool, CMTimeRange), Error>
-            if supported.contains(wanted) {
-                let transcriber = SpeechTranscriber(locale: Self.locale, transcriptionOptions: [],
+            if let match {
+                let transcriber = SpeechTranscriber(locale: match, transcriptionOptions: [],
                                                     reportingOptions: [.volatileResults, .fastResults],
                                                     attributeOptions: [.audioTimeRange])
                 module = transcriber
                 fields["module"] = "SpeechTranscriber"
                 transcriberResults = Self.map(transcriber.results) { (String($0.text.characters), $0.isFinal, $0.range) }
             } else {
-                let transcriber = DictationTranscriber(locale: Self.locale, preset: .progressiveLongDictation)
+                let transcriber = DictationTranscriber(locale: dictationMatch ?? Self.locale, preset: .progressiveLongDictation)
                 module = transcriber
                 fields["module"] = "DictationTranscriber"
                 transcriberResults = Self.map(transcriber.results) { (String($0.text.characters), $0.isFinal, $0.range) }

@@ -28,6 +28,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        _ = Spike.launch
         Spike.process = "keyboard"
         loadedAt = now()
         Log.reportKilledStep()
@@ -45,6 +46,7 @@ final class KeyboardViewController: UIInputViewController {
         Log.record("keyboard-appear", ["appearance_in_process": appearances, "full_access": hasFullAccess,
                                        "limit_mb": Memory.limitMB])
         refresh()
+        if !hasFullAccess { setStatus("Full Access is off: results cannot be saved. Turn it on in Settings.") }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -77,6 +79,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func webReady() {
         if pendingStart { pendingStart = false; capture.start() }
+        if session == nil { setStatus("Ready · scenario " + Spike.scenario) }
         refresh()
     }
 
@@ -99,7 +102,8 @@ final class KeyboardViewController: UIInputViewController {
             capture.stop()
         } else if current.mode == .mic || current.mode == .apple {
             let seconds = Double(current.pcm.count) / Double(WAV.sampleRate * 2)
-            if Int(seconds * 10) % 5 == 0 { buttons["Mic"]?.setTitle(String(format: "%.1fs", seconds), for: .normal) }
+            let title = current.mode == .mic ? "Mic" : "Apple"
+            buttons[title]?.setTitle(String(format: "Stop %.0fs", seconds), for: .normal)
         }
     }
 
