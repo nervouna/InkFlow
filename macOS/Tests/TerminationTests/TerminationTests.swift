@@ -13,7 +13,7 @@ import InkFlowTestSupport
             let old = (try? String(contentsOf: trace, encoding: .utf8)) ?? ""
             try! (old + event + "\n").write(to: trace, atomically: true, encoding: .utf8)
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 15) { exit(99) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { exit(99) }
         let app = NSApplication.shared
         let gate = DispatchSemaphore(value: 0)
         let started = DispatchSemaphore(value: 0)

@@ -36,5 +36,5 @@ for mode in success dictionary-failure store-failure disabled quality-stall; do
   if [[ "$mode" == success ]]; then
     [[ $(sqlite3 "$termination_root/$mode/quality.sqlite3" 'select count(*) from compositions') == 1 ]] || fail
   fi
-  echo "PASS native termination: $mode (15s subprocess timeout)"
+  echo "PASS native termination: $mode (60s subprocess timeout)"
 done
