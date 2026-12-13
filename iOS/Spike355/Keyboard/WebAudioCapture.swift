@@ -132,9 +132,19 @@ final class WebAudioCapture: NSObject {
       stopCapture = cleanup;
       try {
         try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {}
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch (first) {
+          // WebKit reports "no capture device" as OverconstrainedError; record what the page can see.
+          let devices = 'n/a';
+          try { devices = (await navigator.mediaDevices.enumerateDevices()).map(d => d.kind).join(',') || 'none'; } catch (_) {}
+          stages.first_error = first.name + ': ' + first.message;
+          stages.devices = devices;
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stages.retried_plain = true;
+        }
         stages.get_user_media_ms = performance.now() - t0;
         if (stopping) { stream.getTracks().forEach(track => track.stop()); return; }
         const track = stream.getAudioTracks()[0];
@@ -174,7 +184,7 @@ final class WebAudioCapture: NSObject {
       } catch (error) {
         if (stopping) return;
         cleanup();
-        post({ type: 'failed', reason: error.name + ': ' + error.message });
+        post({ type: 'failed', reason: error.name + ': ' + error.message + (stages.devices ? ' | devices: ' + stages.devices : '') });
       }
     };
     post({ type: 'ready' });

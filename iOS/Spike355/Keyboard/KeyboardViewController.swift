@@ -143,7 +143,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         Log.record("1-capture", fields)
         let first = fields["tap_to_first_buffer_ms"].map { "\($0) ms" } ?? "none"
-        setStatus("Capture \(reason): first buffer \(first), \(fields["captured_s"]!) s" + (fields["saved"] is String ? ", saved" : ""))
+        setStatus("Capture \(reason): first buffer \(first), \(fields["captured_s"]!) s" + (fields["saved"] is String ? ", saved" : "")
+                  + (hasFullAccess ? "" : " · FULL ACCESS OFF"))
         if let apple = current.apple {
             busy = true
             setStatus("Apple: finalizing…")
