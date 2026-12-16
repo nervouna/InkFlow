@@ -149,15 +149,18 @@ final class VoiceAudioFeed: @unchecked Sendable {
 }
 
 struct VoiceTranscriptAccumulator {
-    private(set) var transcript = ""
+    private(set) var rankingPrefix = ""
+    private(set) var segmentCount = 0
     private var end: CMTime?
     private var volatile: [(CMTimeRange, String)] = []
     var volatileSuffix: String { volatile.map(\.1).joined() }
     mutating func appendFinal(_ text: String, range: CMTimeRange) throws {
         try validate(range)
         if let end, CMTimeCompare(range.start, end) < 0 { throw VoiceRecognitionError.invalidRange }
-        guard transcript.utf16.count + text.utf16.count <= 16000 else { throw VoiceRecognitionError.overflow }
-        transcript += text; end = CMTimeRangeGetEnd(range)
+        guard text.utf16.count <= 16000 else { throw VoiceRecognitionError.overflow }
+        if !text.isEmpty { segmentCount += 1 }
+        rankingPrefix = String((rankingPrefix + text).suffix(8))
+        end = CMTimeRangeGetEnd(range)
         volatile.removeAll { CMTimeCompare($0.0.start, end!) < 0 }
     }
     mutating func updateVolatile(_ text: String, range: CMTimeRange) throws -> String {
@@ -166,7 +169,7 @@ struct VoiceTranscriptAccumulator {
         volatile.removeAll { CMTimeRangeGetIntersection($0.0, otherRange: range).duration.seconds > 0 || CMTimeCompare($0.0.start, range.start) == 0 }
         volatile.append((range, text)); volatile.sort { CMTimeCompare($0.0.start, $1.0.start) < 0 }
         let suffix = volatile.map(\.1).joined()
-        guard volatile.count <= 512, transcript.utf16.count + suffix.utf16.count <= 16000 else { throw VoiceRecognitionError.overflow }
+        guard volatile.count <= 512, suffix.utf16.count <= 16000 else { throw VoiceRecognitionError.overflow }
         return suffix
     }
     private func validate(_ range: CMTimeRange) throws {
@@ -181,7 +184,7 @@ final class AppleVoiceRecognizer: VoiceRecognitionServing {
     struct Callbacks {
         var onFinal: (String) -> Void
         var onVolatile: (String) -> Void
-        var onFinalized: (String) -> Void
+        var onFinalized: () -> Void
         var onFailure: () -> Void
     }
 
@@ -310,13 +313,14 @@ final class AppleVoiceRecognizer: VoiceRecognitionServing {
                 let choices = alternatives.isEmpty ? [primary] : alternatives
                 guard choices.allSatisfy({ $0.utf16.count <= 16000 }) else { throw VoiceRecognitionError.overflow }
                 if result.isFinal {
-                    let prefix = String(self.accumulator.transcript.suffix(8))
+                    let prefix = self.accumulator.rankingPrefix
                     let ranked = await Task.detached(priority: .userInitiated) {
                         VoiceAlternativeReranker.select([choices], snapshot: snapshot, fixedPrefix: prefix)
                     }.value
                     guard self.id == token, !Task.isCancelled else { return }
                     try self.accumulator.appendFinal(ranked, range: result.range)
                     self.callbacks?.onFinal(ranked)
+                    guard self.id == token else { return }
                     self.callbacks?.onVolatile(self.accumulator.volatileSuffix)
                 } else {
                     let suffix = try self.accumulator.updateVolatile(primary, range: result.range)
@@ -356,11 +360,11 @@ final class AppleVoiceRecognizer: VoiceRecognitionServing {
     }
     private func finish(id token: UUID) {
         guard id == token else { return }
-        let callback = callbacks?.onFinalized; let transcript = accumulator.transcript
+        let callback = callbacks?.onFinalized
         id = nil; callbacks = nil; stopAudio(); feed = nil; analyzer = nil
         task = nil; resultTask = nil
-        VoiceDiagnostics.emit(.finalized, id: token, milliseconds: elapsed())
-        callback?(transcript)
+        VoiceDiagnostics.emit(.finalized, id: token, milliseconds: elapsed(), sequence: accumulator.segmentCount)
+        callback?()
     }
     private func fail(id token: UUID, error: any Error) {
         guard id == token else { return }
@@ -412,10 +416,10 @@ final class VoiceRecognitionFixture: VoiceRecognitionServing {
         guard token == id, !stopped, let callbacks else { return }
         stopped = true; task?.cancel(); task = nil
         VoiceDiagnostics.fixture(.stop, mode: mode)
-        if mode == .preview { callbacks.onFinal("语音测试") }
+        callbacks.onFinal("语音测试")
         guard token == id else { return }
         token = nil; self.callbacks = nil
-        callbacks.onFinalized("语音测试")
+        callbacks.onFinalized()
     }
     func cancel() {
         if token != nil { VoiceDiagnostics.fixture(.cancel, mode: mode) }

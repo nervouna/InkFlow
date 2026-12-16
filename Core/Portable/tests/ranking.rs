@@ -259,6 +259,23 @@ fn candidate_facts_do_not_change_the_order() {
 }
 
 #[test]
+fn learned_lowercase_leads_only_its_learned_case_variants() {
+    let ranker = ContextRanker::from_dictionary("");
+    let candidates = ["阿根廷", "Agent", "A.gent", "AGENT", "agent"].map(String::from);
+    let metadata = parse_rows(
+        &["0,5,n,1,0,n", "0,5,a,1,3,e", "0,5,a,1,2,e", "0,5,a,1,2,e", "0,5,a,1,1,e"],
+        5,
+    )
+    .unwrap();
+    let order = |input| ranker.order(&candidates, "", Some(&metadata), input);
+    assert_eq!(order("agent"), [0, 4, 2, 1, 3]);
+    assert_eq!(order("Agent"), [0, 1, 2, 3, 4]);
+    let static_lowercase = parse_rows(&["0,5,a,1,3,e", "0,5,a,1,0,e"], 5);
+    let pair = ["Agent", "agent"].map(String::from);
+    assert_eq!(ranker.order(&pair, "", static_lowercase.as_deref(), "agent"), [0, 1]);
+}
+
+#[test]
 fn complete_pinyin_personal_english_stays_behind_han_in_a_technical_context() {
     let ranker = ContextRanker::from_dictionary("");
     let candidates: Vec<String> = ["呢", "ne"].map(String::from).to_vec();

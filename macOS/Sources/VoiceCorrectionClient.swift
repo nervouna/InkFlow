@@ -16,16 +16,22 @@ struct VoiceCorrectionClient: Sendable {
 
     init(session: URLSession? = nil) { self.session = session ?? Self.sharedSession }
 
-    static func makeRequest(text: String, style: VoicePolishPrompt.Style,
+    static func makeRequest(text: String, previous: String? = nil, style: VoicePolishPrompt.Style,
                             configuration: AISuggestionConfiguration) throws -> URLRequest {
         guard let url = try? AIChatCompletionsClient.completionURL(configuration: configuration) else {
             throw Failure.invalidConfiguration
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf16.count <= 16_000 else { throw Failure.invalidResponse }
-        let systemMessage = VoicePolishPrompt.systemMessage(style: style)
+        var systemMessage = VoicePolishPrompt.systemMessage(style: style)
+        var content = text
+        if let previous {
+            guard previous.utf16.count <= 16_000 else { throw Failure.invalidResponse }
+            systemMessage += "\n用户消息包含只读前文和当前片段。前文只供理解，不输出、不改写前文，只输出当前片段的修正文。"
+            content = "只读前文：\(previous)\n当前片段：\(text)"
+        }
         var body: [String: Any] = ["model": configuration.model, "stream": false, "max_tokens": 2048, "temperature": 0,
-            "messages": [["role": "system", "content": systemMessage], ["role": "user", "content": text]]]
+            "messages": [["role": "system", "content": systemMessage], ["role": "user", "content": content]]]
         if AIChatCompletionsClient.thinkingDisabled(configuration) { body["thinking"] = ["type": "disabled"] }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = "POST"
@@ -35,10 +41,11 @@ struct VoiceCorrectionClient: Sendable {
         return request
     }
 
-    func correct(text: String, style: VoicePolishPrompt.Style,
+    func correct(text: String, previous: String?, style: VoicePolishPrompt.Style,
                  configuration: AISuggestionConfiguration) async throws -> String {
         try Task.checkCancellation()
-        let request = try Self.makeRequest(text: text, style: style, configuration: configuration)
+        let request = try Self.makeRequest(text: text, previous: previous, style: style,
+                                           configuration: configuration)
         var data = Data()
         do {
             let (bytes, response) = try await session.bytes(for: request)
