@@ -139,7 +139,7 @@ fn check_age(header: &Value) -> Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
     if now - generated > MAX_AGE_SECONDS {
         return Err(format!(
-            "generated_at {stamp} is {} days ago, past the 28-day retention of the records; \
+            "generated_at {stamp} is {} days ago, past the 28-day replay file limit; \
              delete this file and export the cases again",
             (now - generated) / 86_400
         )

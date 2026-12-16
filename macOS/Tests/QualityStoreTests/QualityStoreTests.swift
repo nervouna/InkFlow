@@ -300,7 +300,7 @@ private final class MaintenanceClock: @unchecked Sendable {
         if value > maintenanceDate { observedAdvance.signal() }
         return value
     }
-    func advance() { lock.withLock { date = date.addingTimeInterval(29 * 86_400) } }
+    func advance() { lock.withLock { date = date.addingTimeInterval(181 * 86_400) } }
     func waitForAdvance() -> Bool { observedAdvance.wait(timeout: .now() + 3) == .success }
 }
 
@@ -364,7 +364,7 @@ private extension QualityStoreTests {
             }), textCapture: true)
         for (id, offset) in [("expired", -1.0), ("boundary", 0.0), ("recent", 1.0)] {
             var envelope = fixture(id)
-            envelope.composition.startedAt = maintenanceDate.addingTimeInterval(-28 * 86_400 + offset)
+            envelope.composition.startedAt = maintenanceDate.addingTimeInterval(-180 * 86_400 + offset)
             if id == "boundary" {
                 for suffix in ["first", "visited"] {
                     var revision = envelope.revisions[0]
@@ -384,7 +384,14 @@ private extension QualityStoreTests {
         expect(try reader.scalar("SELECT count(*) FROM compositions") == "3", "retention transaction rolls back all children")
         expect(try reader.rows("PRAGMA foreign_key_check").isEmpty, "rollback restores FK integrity")
         await store.maintainRetention()
-        expect(try reader.scalar("SELECT count(*) FROM compositions") == "2", "strict 28-day cutoff keeps exact boundary")
+        expect(try reader.scalar("SELECT count(*) FROM compositions") == "2",
+               "strict 180-day cutoff keeps exact boundary")
+        for table in ["commits", "candidate_decisions"] {
+            expect(try reader.scalar("SELECT count(*) FROM \(table) WHERE composition_id = 'boundary'") == "1",
+                   "boundary keeps its linked \(table)")
+            expect(try reader.scalar("SELECT count(*) FROM \(table) WHERE composition_id = 'expired'") == "0",
+                   "expired record loses its linked \(table)")
+        }
         expect(try reader.scalar("SELECT count(*) FROM config_revisions") == "4", "prune removes orphan configurations but preserves compact first/visited page references")
         do { try await store.clearRecords(); fatalError("injected clear failure was hidden") } catch { }
         expect(try reader.scalar("SELECT count(*) FROM compositions") == "2", "failed clear reports failure and rolls back")
@@ -394,7 +401,7 @@ private extension QualityStoreTests {
         await store.flush()
         expect(try reader.scalar("SELECT count(*) FROM effectiveness_events") == "1", "strict 90-day event cutoff")
         let writer = try Reader(url, writable: true)
-        let excess = QualityLimits.effectivenessRetentionRows + 16
+        let excess = 16_384 + 16
         try writer.execute("""
             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < \(excess))
             INSERT INTO effectiveness_events (run_id, occurred_at, source, event, count)
@@ -403,7 +410,7 @@ private extension QualityStoreTests {
             """)
         await store.maintainRetention()
         let retained = try reader.scalar("SELECT count(*) FROM effectiveness_events")
-        expect(retained == String(QualityLimits.effectivenessRetentionRows),
+        expect(retained == "16384",
                "maintenance enforces event count without new submissions")
         await store.close()
         let reopened = QualityStore(maintenanceNow: { maintenanceDate.addingTimeInterval(91 * 86_400) },
@@ -423,7 +430,7 @@ private extension QualityStoreTests {
                                  textCapture: true)
         for index in 0..<64 {
             var envelope = fixture("aged-\(index)")
-            envelope.composition.startedAt = maintenanceDate.addingTimeInterval(-29 * 86_400)
+            envelope.composition.startedAt = maintenanceDate.addingTimeInterval(-181 * 86_400)
             store.submit(envelope)
         }
         await store.flush()

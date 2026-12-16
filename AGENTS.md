@@ -7,7 +7,9 @@ Goals that decide trade-offs, toward the fastest and most intelligent IME:
 - No regressions in cold-start time, key-press latency or text-rendering latency.
 - Ranking: 28-day Chinese top-1 at least 95.5% (Wilson lower bound 95.0%), top-3 at least 99%, paged selections at
   most 0.4%, and per selected length 1 char 93%, 2 chars 96.5%, 3+ chars 99%; 97% is the long-term goal. A ranking
-  change ships when paired replay gives fixed - broken > 0 with McNemar p < 0.05.
+  change ships when paired replay gives fixed - broken > 0 with McNemar p < 0.05 on 84 complete local days
+  (`quality.py replay-cases --formal --until YYYY-MM-DD --output FILE`, exclusive end). Freeze models, including
+  distilled models, and thresholds before that independent window. Partial history is exploratory.
 - Offline Rime typing works without AI, downloads and telemetry. Network, disk and SQLite work stays off the
   key-event path.
 - Try existing Rime capabilities and configuration first for dictionary, learning and ranking changes.

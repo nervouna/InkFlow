@@ -808,9 +808,9 @@ def trend_metric(items, lengths=True, composition_rates=()):
     return result
 
 
-def trend_bounds(args):
+def calendar_bounds(args):
     if args.since is not None:
-        raise QueryError(f'{args.command} derives --since from --days; omit --since.')
+        raise QueryError(f'{args.command} derives --since from the window length; omit --since.')
     if args.until is None:
         exclusive_day = datetime.now().astimezone().date() + timedelta(days=1)
     else:
@@ -825,7 +825,7 @@ def trend_bounds(args):
 
 
 def trend(db, args):
-    first_day, exclusive_day = trend_bounds(args)
+    first_day, exclusive_day = calendar_bounds(args)
     sql, parameters = ctes(args)
     fields = ','.join([
         'COUNT(*) AS decisions',
@@ -949,7 +949,7 @@ def learning_rate(numerator, denominator):
 
 def learning(db, args):
     """L-ttl, L-futile, L-util, L-avoid and L-reuse over pair identities (`pair_id`); hashes never link devices."""
-    first_day, exclusive_day = trend_bounds(args)
+    first_day, exclusive_day = calendar_bounds(args)
     sql, parameters = ctes(args)
     latest = db.execute(sql + """SELECT measurement_fingerprint FROM observations
         WHERE measurement_fingerprint!='unknown'
@@ -1409,7 +1409,8 @@ def replay_cases(db, args):
           AND d.trigger IN ('space','digit','panel') AND d.outcome='committed' AND NOT COALESCE({REVERTED},0)
           AND (SELECT COUNT(*) FROM candidate_decisions x WHERE x.composition_id=d.composition_id)=1
           AND (SELECT COUNT(*) FROM commits x WHERE x.composition_id=d.composition_id)=1
-    ) SELECT o.composition_id, o.id AS decision_id, o.occurred_at, o.text_captured, o.raw_input,
+    ) SELECT o.composition_id, date(o.composition_started_at,'localtime') AS local_day,
+        o.id AS decision_id, o.occurred_at, o.text_captured, o.raw_input,
         o.preceding_context, o.page, o.selected_display_index, o.selected_text, o.commit_text, o.snapshot_json,
         o.first_page_json, COALESCE({REVERTED},0) AS reverted, r.raw_input AS retype_raw_input,
         r.selected_text AS retype_text, r.commit_text AS retype_commit_text, r.replacement_id
@@ -1451,13 +1452,19 @@ def replay_cases(db, args):
                           candidates=candidates, selected_display_index=index, selected_text=selected,
                           committed_text=committed, relabelled=bool(row['reverted']),
                           _replacement_id=row['replacement_id'] if row['reverted'] else None))
+        if args.formal:
+            cases[-1]['_local_day'] = row['local_day']
     cases, corrections = collapse_replay_corrections(cases, replay_timeline(db, cases))
     counts.update(corrections)
     counts['cases'] = len(cases)
     counts['without_evidence'] = sum(any(c['evidence'] is None for c in case['candidates']) for case in cases)
     generated_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-    header = dict(generated_at=generated_at, window=dict(since=args.since, until=args.until), kind=args.kind,
-                  **counts)
+    window = dict(since=args.since, until=args.until)
+    if args.formal:
+        days = {case.pop('_local_day') for case in cases}
+        window.update(days=args.days, until_exclusive=True, days_with_cases=len(days),
+                      first_case_day=min(days, default=None), last_case_day=max(days, default=None))
+    header = dict(generated_at=generated_at, window=window, kind=args.kind, **counts)
     descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
         try:
@@ -1528,6 +1535,8 @@ def parser():
         sub.add_argument('--ranking-config', help='Exact ranking fingerprint (not revision UUID or prefix)')
         sub.add_argument('--kind', choices=KINDS, help='Decision text kind, not translator source')
         if command == 'replay-cases':
+            sub.add_argument('--formal', action='store_true',
+                             help='Use 84 complete local calendar days before --until YYYY-MM-DD (required)')
             sub.set_defaults(kind='chinese')
         sub.add_argument('--format', choices=('table', 'json', 'csv'), default='table')
     return result
@@ -1547,6 +1556,13 @@ def main(argv=None):
         handler = {'trend': trend, 'summary': summary, 'ranking-issues': ranking_issues, 'inspect': inspect,
                    'timing': timing, 'replay-cases': replay_cases, 'learning': learning}[args.command]
         if args.command == 'replay-cases':
+            if args.formal:
+                if args.until is None:
+                    raise QueryError('--formal requires an exclusive --until YYYY-MM-DD.')
+                args.days = 84
+                _, end = calendar_bounds(args)
+                if end > date.today():
+                    raise QueryError('--formal requires complete days; --until cannot be after today.')
             args.output = replay_output(args.output)
         if args.input or args.exports_only or args.source:
             if args.exports_only and not args.input:
