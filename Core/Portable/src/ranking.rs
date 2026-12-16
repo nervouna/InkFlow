@@ -512,12 +512,8 @@ impl ContextRanker {
         let leading_han = han().min_by_key(|&i| (std::cmp::Reverse(scores[i]), i));
         let is_technical = technical(preceding);
         let technical_lead = eligible.iter().copied().find(|&i| rows[i].lead);
-        let learned_lead = eligible.iter().copied().find(|&i| {
-            rows[0].sentence
-                && rows[i].exact
-                && rows[i].personal > 0
-                && rows[i].source == Source::English
-        });
+        let learned_english = |i: usize| rows[i].personal_source() == Some(PersonalSource::ExactEnglish);
+        let learned_lead = eligible.iter().copied().find(|&i| rows[0].sentence && learned_english(i));
         let tier = |i: usize| {
             let row = &rows[i];
             if row.source == Source::Custom {
@@ -577,6 +573,17 @@ impl ContextRanker {
             let at = completion.unwrap_or(kept.len()).min(SYLLABLE_ENGLISH_PLACE);
             kept.splice(at..at, deferred);
             ranked = kept.into_iter().map(|(_, i)| i).collect();
+        }
+        if literal_input
+            && rows[0].coverage == (0..input.len())
+            && let Some(lowercase) = ranked.iter().position(|&i| learned_english(i) && candidates[i] == input)
+        {
+            for position in 0..lowercase {
+                let i = ranked[position];
+                if learned_english(i) && candidates[i].eq_ignore_ascii_case(input) {
+                    ranked.swap(position, lowercase);
+                }
+            }
         }
         let mut result = original;
         for (slot, candidate) in eligible.into_iter().zip(ranked) {

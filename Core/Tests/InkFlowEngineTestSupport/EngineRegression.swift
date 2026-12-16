@@ -2095,6 +2095,17 @@ package enum EngineRegression {
         check(personal("a") == ["A"], "learned-guard a: the English letter is learned: \(engine.qualitySnapshot().candidates)")
         check(engine.snapshot().candidates.first == "啊", "learned-guard a: 啊 keeps its place: \(engine.snapshot().candidates)")
 
+        engine.clear()
+        for _ in 0..<2 {
+            check(engine.learnVoiceCorrection(.init(sourceCode: "agent", canonicalText: "Agent")), "Seed learned Agent")
+        }
+        check(personal("agent") == ["Agent"], "Only Agent is learned before the lowercase selection")
+        learn("agent", "agent")
+        let variants = personal("agent")
+        check(variants == ["agent", "Agent"], "Learned lowercase leads the more frequent capitalized form: \(variants)")
+        learn("agent", "agent")
+        check(candidates("Agent").first == "Agent", "Typed capitals still lead: \(engine.snapshot().candidates)")
+
         let release = candidates("release")
         check(release.first == "热了阿瑟" && release.contains("release") && personal("release").isEmpty,
               "learned-lead release fixture: \(release)")
