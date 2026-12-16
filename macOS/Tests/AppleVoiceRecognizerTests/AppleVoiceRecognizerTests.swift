@@ -27,17 +27,18 @@ private final class PreparationService: VoiceRecognitionServing {
 @main
 struct AppleVoiceRecognizerTests {
     @MainActor static func fixtureLifecycle() async {
-        var previews: [String] = [], finals: [String] = [], finalized: [String] = []
+        var previews: [String] = [], finals: [String] = [], finalized = 0
         let callbacks = AppleVoiceRecognizer.Callbacks(onFinal: { finals.append($0) },
-            onVolatile: { previews.append($0) }, onFinalized: { finalized.append($0) },
+            onVolatile: { previews.append($0) }, onFinalized: { finalized += 1 },
             onFailure: { preconditionFailure("Fixture cannot fail recognition") })
         let final = VoiceRecognitionFixture(mode: .final)
         let id = UUID()
         final.start(id: id, snapshot: .unknown(), callbacks: callbacks)
         final.stop(id: id); final.stop(id: id)
-        precondition(previews.isEmpty && finals.isEmpty && finalized == ["语音测试"],
-                     "Final fixture never invokes the preview-producing segment callback")
-        finalized = []
+        precondition(previews.isEmpty && finals == ["语音测试"] && finalized == 1,
+                     "Final fixture commits exactly once without a preview")
+        finals = []
+        finalized = 0
         var sleeps: [Duration] = []
         let preview = VoiceRecognitionFixture(mode: .preview, sleep: {
             sleeps.append($0); await Task.yield()
@@ -46,14 +47,17 @@ struct AppleVoiceRecognizerTests {
         for _ in 0..<30 { await Task.yield() }
         precondition(previews == ["语音测", "语音测试"] && sleeps == [.seconds(1), .seconds(1)])
         preview.stop(id: id); preview.stop(id: id)
-        precondition(finals == ["语音测试"] && finalized == ["语音测试"])
-        previews = []; finals = []; finalized = []
+        precondition(finals == ["语音测试"] && finalized == 1)
+        previews = []
+        finals = []
+        finalized = 0
         preview.start(id: UUID(), snapshot: .unknown(), callbacks: callbacks)
         preview.cancel()
         for _ in 0..<30 { await Task.yield() }
-        precondition(previews.isEmpty && finals.isEmpty && finalized.isEmpty, "Cancellation suppresses late callbacks")
+        precondition(previews.isEmpty && finals.isEmpty && finalized == 0, "Cancellation suppresses late callbacks")
         let reentrant = AppleVoiceRecognizer.Callbacks(onFinal: { _ in preview.cancel() },
-            onVolatile: { _ in }, onFinalized: { _ in preconditionFailure("Cancelled finalization arrived") }, onFailure: {})
+            onVolatile: { _ in }, onFinalized: { preconditionFailure("Cancelled finalization arrived") },
+            onFailure: {})
         preview.start(id: id, snapshot: .unknown(), callbacks: reentrant)
         preview.stop(id: id)
     }
@@ -167,29 +171,38 @@ struct AppleVoiceRecognizerTests {
         precondition(suffix == "right")
         try transcript.appendFinal("张", range: range(0))
         suffix = try transcript.updateVolatile("伟", range: range(1))
-        precondition(suffix == "伟" && transcript.transcript == "张")
+        precondition(suffix == "伟" && transcript.rankingPrefix == "张")
         try transcript.appendFinal("玮", range: range(1))
-        precondition(transcript.transcript == "张玮")
+        precondition(transcript.rankingPrefix == "张玮")
         _ = try transcript.updateVolatile("撤回", range: range(2))
         try transcript.appendFinal("", range: range(2))
-        precondition(transcript.volatileSuffix.isEmpty && transcript.transcript == "张玮", "Empty final revokes obsolete volatile preview")
+        precondition(transcript.volatileSuffix.isEmpty && transcript.rankingPrefix == "张玮",
+                     "Empty final revokes obsolete volatile preview")
         do { try transcript.appendFinal("duplicate", range: range(1)); preconditionFailure("Accepted overlapping final") }
         catch { precondition(error is VoiceRecognitionError) }
 
+        for index in 3..<600 {
+            try transcript.appendFinal(String(repeating: "字", count: 32), range: range(Int64(index)))
+        }
+        precondition(transcript.rankingPrefix == String(repeating: "字", count: 8))
+        precondition(transcript.segmentCount == 599)
+        let next = try transcript.updateVolatile("尾", range: range(600))
+        precondition(next == "尾")
+
         let service = AppleVoiceRecognizer(preparation: .init(locale: Locale(identifier: "zh_CN")))
-        var finals: [String] = [], failures = 0
+        var finals = 0, failures = 0
         let callbacks = AppleVoiceRecognizer.Callbacks(onFinal: { _ in preconditionFailure("Unexpected final") },
             onVolatile: { _ in preconditionFailure("Unexpected preview") },
-            onFinalized: { finals.append($0) }, onFailure: { failures += 1 })
+            onFinalized: { finals += 1 }, onFailure: { failures += 1 })
         let token = UUID()
         service.start(id: token, snapshot: .unknown(), callbacks: callbacks)
         service.stop(id: token)
         for _ in 0..<10 { await Task.yield() }
-        precondition(finals == [""] && failures == 0)
+        precondition(finals == 1 && failures == 0)
         service.start(id: UUID(), snapshot: .unknown(), callbacks: callbacks)
         service.cancel()
         for _ in 0..<10 { await Task.yield() }
-        precondition(finals == [""] && failures == 0)
+        precondition(finals == 1 && failures == 0)
         let unprepared = AppleVoiceRecognizer()
         precondition(!unprepared.isReady)
         unprepared.start(id: UUID(), snapshot: .unknown(), callbacks: callbacks)
