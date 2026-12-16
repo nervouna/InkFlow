@@ -94,6 +94,8 @@ struct VoiceControllerTests {
         }
         check(gesture.controller.voice.isActive, "Right Shift double tap starts continuous voice")
         gesture.close()
+        await streamingSelectionAndEscape()
+        await streamingLearningAndFinalization()
         await fixtureBypassesCorrection()
         await unstableClientIdentifier()
         await inputMethodKitAbsentMark()
@@ -137,25 +139,96 @@ struct VoiceControllerTests {
         print("PASS voice controller: selected-text transactions, post-insertion learning, hold/toggle, UTF16 marks, exact-once fallback, target ownership, reentrancy and independent settings")
     }
 
+    @MainActor static func streamingSelectionAndEscape() async {
+        for loss in [false, true] {
+            let h = VoiceHarness()
+            defer { h.close() }
+            h.client.document = "A😀BC"
+            h.client.selection = NSRange(location: 1, length: 3)
+            h.controller.voice.aliasLexicon = {
+                .init(generation: 1, revision: 1, availability: .available,
+                      entries: [.init(code: "codux", text: "Codex", commits: 1)])
+            }
+            var events: [QualityEffectivenessEvent] = []
+            h.controller.voice.recordEffectiveness = { events.append($0) }
+            await h.start()
+            let callbacks = h.fake.callbacks!
+            callbacks.onVolatile("草稿")
+            callbacks.onFinal("codux")
+            check(h.client.document == "ACodexC" && h.client.insertions.count == 1,
+                  "A final segment replaces the selection immediately while recording")
+            check(h.controller.voice.isActive && h.client.requests.isEmpty)
+            callbacks.onVolatile("")
+            callbacks.onFinal("后续")
+            check(h.client.document == "ACodex后续C" && h.client.insertions.count == 2)
+            check(h.client.requests == [NSRange(location: 6, length: 2)])
+            check(events.filter { $0.source == .voiceAlias && $0.event == .laterReuse }.count == 1)
+            callbacks.onVolatile("临时")
+            let replacement = RecordingClient(document: "另一个")
+            if loss {
+                h.focused = replacement
+                check(!h.controller.voice.validate())
+            } else {
+                h.key(53, [])
+                check(h.client.document == "ACodex后续C")
+            }
+            callbacks.onFinal("迟到")
+            check(h.client.insertions.count == 2 && replacement.mutations.isEmpty)
+            check(!h.controller.voice.isActive)
+        }
+    }
+
+    @MainActor static func streamingLearningAndFinalization() async {
+        let h = VoiceHarness()
+        defer { h.close() }
+        h.controller.voice.aliasLexicon = { .unknown() }
+        h.controller.voice.learningObservationDelay = .zero
+        h.controller.voice.learningUndoGrace = .zero
+        var learned: [VoiceLearnedCorrection] = []
+        h.controller.voice.learnCorrection = {
+            learned.append($0)
+            return true
+        }
+        await h.start()
+        let callbacks = h.fake.callbacks!
+        callbacks.onFinal("改用 ")
+        check(h.controller.voice.hasLearningObservation)
+        callbacks.onFinal("codux")
+        check(h.controller.voice.hasLearningObservation)
+        callbacks.onVolatile("暂定")
+        check(h.client.mark == NSRange(location: 11, length: 2))
+        h.key()
+        callbacks.onFinalized()
+        check(h.client.document == "前🙂改用 codux" && h.client.mark.location == NSNotFound)
+        check(!h.controller.voice.isActive && h.controller.voice.hasLearningObservation)
+        h.client.selection = NSRange(location: 6, length: 5)
+        _ = h.controller.handle(keyEvent(UInt16(kVK_ANSI_V), "v", .command), client: h.client)
+        h.client.document = "前🙂改用 Codex"
+        h.client.selection = NSRange(location: 11, length: 0)
+        for _ in 0..<100 where learned.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+        check(learned == [.init(sourceCode: "codux", canonicalText: "Codex")])
+        check(h.client.insertions.count == 2)
+    }
+
     @MainActor static func sessionLimits() async {
         let held = VoiceHarness()
         defer { held.close() }
         var recording = VoiceSession.Limits()
-        recording.recording = .milliseconds(30)
+        recording.silence = .milliseconds(10)
+        recording.backstop = .milliseconds(30)
         held.controller.voice.sessionLimits = recording
         held.hold()
         for _ in 0..<100 where held.fake.starts == 0 { try? await Task.sleep(for: .milliseconds(20)) }
         let callbacks = held.fake.callbacks!
-        for _ in 0..<100 where held.fake.stops == 0 { try? await Task.sleep(for: .milliseconds(20)) }
-        check(held.fake.stops == 1 && held.controller.voice.isActive,
-              "Recording limit stops recognition while Right Shift is still held")
-        callbacks.onFinalized("限时")
-        check(held.client.insertions.count == 1 && held.client.document == "前🙂限时",
-              "Recording limit commits the finalized text exactly once")
+        try? await Task.sleep(for: .milliseconds(60))
+        check(held.fake.stops == 0 && held.controller.voice.isActive,
+              "The continuous-mode limits never stop a held session")
+        callbacks.onFinal("按住")
+        check(held.client.insertions.count == 1 && held.client.document == "前🙂按住")
         _ = held.rightShift(false)
-        for _ in 0..<20 { await Task.yield() }
+        callbacks.onFinalized()
         check(held.fake.stops == 1 && held.fake.starts == 1 && !held.controller.voice.isActive,
-              "Releasing Right Shift after the limit neither stops nor starts a session")
+              "Releasing Right Shift ends the held session once")
 
         let continuous = VoiceHarness()
         defer { continuous.close() }
@@ -323,7 +396,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal(raw)
             h.key()
-            callbacks.onFinalized(raw)
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
         }
 
@@ -388,7 +461,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal("用 codux。")
             h.key()
-            callbacks.onFinalized("用 codux。")
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
             h.controller.voice.cancel(.cancellation)
             check(h.client.insertions.isEmpty &&
@@ -485,7 +558,9 @@ struct VoiceControllerTests {
             }
             await h.start()
             let callbacks = h.fake.callbacks!
-            callbacks.onFinal("codux"); h.key(); callbacks.onFinalized("codux")
+            callbacks.onFinal("codux")
+            h.key()
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
             h.client.selection = NSRange(location: 3, length: 5)
             _ = h.controller.handle(keyEvent(UInt16(kVK_ANSI_V), "v", .command), client: h.client)
@@ -517,7 +592,7 @@ struct VoiceControllerTests {
         let callbacks = h.fake.callbacks!
         callbacks.onFinal("codux")
         h.key()
-        callbacks.onFinalized("codux")
+        callbacks.onFinalized()
         for _ in 0..<10 { await Task.yield() }
         h.client.selection = NSRange(location: 3, length: 5)
         _ = h.controller.handle(keyEvent(UInt16(kVK_ANSI_V), "v", .command), client: h.client)
@@ -553,7 +628,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal("codux")
             h.key()
-            callbacks.onFinalized("codux")
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
             h.client.selection = NSRange(location: 3, length: 5)
             _ = h.controller.handle(keyEvent(UInt16(kVK_ANSI_V), "v", .command), client: h.client)
@@ -623,7 +698,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal("codux")
             h.key()
-            callbacks.onFinalized("codux")
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
 
             check(readsAtTransition != nil && !h.controller.voice.hasLearningObservation && learned.isEmpty,
@@ -646,7 +721,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal("codux")
             h.key()
-            callbacks.onFinalized("codux")
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
             check(h.controller.voice.hasLearningObservation,
                   "Ordinary insertion creates an observation before edit attribution")
@@ -679,7 +754,7 @@ struct VoiceControllerTests {
             let callbacks = h.fake.callbacks!
             callbacks.onFinal("codux")
             h.key()
-            callbacks.onFinalized("codux")
+            callbacks.onFinalized()
             for _ in 0..<10 { await Task.yield() }
             check(h.controller.voice.hasLearningObservation,
                   "Ordinary insertion creates an observation before target precheck")
@@ -743,7 +818,7 @@ struct VoiceControllerTests {
             check(h.fake.starts == 1, "Key repeat cannot restart held dictation")
             check(h.controller.handle(voiceChordEvent(false), client: h.client))
             check(h.fake.stops == 1 && h.fake.cancels == 0, "Releasing the recorded key finishes held dictation once")
-            h.fake.callbacks?.onFinalized("")
+            h.fake.callbacks?.onFinalized()
         }
         do {
             let h = VoiceHarness(); defer { h.close() }
@@ -766,7 +841,7 @@ struct VoiceControllerTests {
             h.now += 0.5
             tap(); tap()
             check(h.fake.stops == 1 && h.fake.starts == 1, "Another double tap stops the existing continuous session once")
-            h.fake.callbacks?.onFinalized("")
+            h.fake.callbacks?.onFinalized()
         }
         do {
             let h = VoiceHarness(); defer { h.close() }
@@ -777,7 +852,7 @@ struct VoiceControllerTests {
             _ = h.controller.handle(modifierEvent(58, .control), client: h.client)
             check(h.fake.stops == 1 && h.fake.cancels == 0,
                   "Releasing a required chord modifier finishes held dictation")
-            h.fake.callbacks?.onFinalized("")
+            h.fake.callbacks?.onFinalized()
         }
     }
 
@@ -820,7 +895,7 @@ struct VoiceControllerTests {
         h.hold(); check(h.rightShift(false))
         for _ in 0..<20 { await Task.yield() }
         check(h.fake.starts == 1 && h.fake.stops == 1, "Early release queues finalization before service start")
-        h.fake.callbacks?.onFinalized("")
+        h.fake.callbacks?.onFinalized()
         check(h.client.document == "前🙂" && h.client.insertions.isEmpty)
     }
 
@@ -875,7 +950,7 @@ struct VoiceControllerTests {
         check(h.fake.stops == 1)
         check(h.controller.voice.isActive && h.status.visible == nil,
               "Releasing hold hides the overlay while recognition finalizes")
-        h.fake.callbacks?.onFinalized("")
+        h.fake.callbacks?.onFinalized()
         h.toggle()
         for _ in 0..<20 { await Task.yield() }
         check(h.status.values.last == .voiceRecordingToggle)
@@ -885,7 +960,7 @@ struct VoiceControllerTests {
         h.toggle(); check(h.fake.stops == stops + 1, "Double tap ends continuous recording")
         check(h.controller.voice.isActive && h.status.visible == nil,
               "Ending continuous recording hides the overlay while recognition finalizes")
-        h.fake.callbacks?.onFinalized("")
+        h.fake.callbacks?.onFinalized()
         h.hold()
         for _ in 0..<20 { await Task.yield() }
         check(!h.controller.voice.handle(keyEvent(0, "a", .shift), client: h.client))
@@ -899,7 +974,7 @@ struct VoiceControllerTests {
         check(device.controller.voice.isActive, "Preserved device bits also start hold")
         check(device.rightShift(false))
         for _ in 0..<20 { await Task.yield() }
-        device.fake.callbacks?.onFinalized("")
+        device.fake.callbacks?.onFinalized()
         let interruptedHold = VoiceHarness(); defer { interruptedHold.close() }
         interruptedHold.hold()
         for _ in 0..<20 { await Task.yield() }
@@ -910,7 +985,8 @@ struct VoiceControllerTests {
         interruptedHold.fake.callbacks?.onVolatile("预览")
         check(interruptedHold.rightShift(false), "Reentrant ordinary key must not lose held Shift release")
         check(interruptedHold.fake.stops == 1, "Held release still requests finalization after reentrant key")
-        interruptedHold.fake.callbacks?.onFinalized("预览")
+        interruptedHold.fake.callbacks?.onFinal("预览")
+        interruptedHold.fake.callbacks?.onFinalized()
 
         for hold in [false, true] {
             let h = VoiceHarness(); defer { h.close() }
@@ -926,7 +1002,8 @@ struct VoiceControllerTests {
             }
             callbacks.onVolatile("预览")
             check(h.fake.stops == 1 && h.controller.voice.isActive)
-            callbacks.onFinalized("预览")
+            callbacks.onFinal("预览")
+            callbacks.onFinalized()
             check(h.client.document == "前🙂预览" && h.client.insertions.count == 1)
         }
         let cancelled = VoiceHarness(); defer { cancelled.close() }
@@ -967,7 +1044,9 @@ struct VoiceControllerTests {
             callbacks.onVolatile("语音测试")
             check(h.controller.voice.isActive && h.client.document == "前🙂语音测试")
             if finish {
-                h.key(); callbacks.onFinalized("语音测试")
+                h.key()
+                callbacks.onFinal("语音测试")
+                callbacks.onFinalized()
                 check(h.client.insertions.count == 1 && h.client.document == "前🙂语音测试")
             } else {
                 h.key(53, [])
@@ -988,7 +1067,9 @@ struct VoiceControllerTests {
                 callbacks.onVolatile("草稿")
                 check(h.client.mark == NSRange(location: 3, length: 2))
                 if finish {
-                    h.key(); callbacks.onFinalized("草稿")
+                    h.key()
+                    callbacks.onFinal("草稿")
+                    callbacks.onFinalized()
                     check(h.client.document == "前🙂草稿" && h.client.insertions.count == 1)
                 } else {
                     h.controller.voice.cancel(.escape)
@@ -1003,12 +1084,13 @@ struct VoiceControllerTests {
         let old = VoiceHarness(); defer { old.close() }
         await old.start()
         let callbacks = old.fake.callbacks!
-        callbacks.onFinal("旧字段草稿")
+        callbacks.onVolatile("旧字段草稿")
         old.key()
         let replacement = VoiceHarness(); defer { replacement.close() }
         replacement.controller.activateServer(replacement.client)
         check(!old.controller.voice.isActive, "New controller activation cancels process-wide owner before old deactivation")
-        callbacks.onFinalized("旧字段草稿")
+        callbacks.onFinal("旧字段草稿")
+        callbacks.onFinalized()
         check(old.client.document == "前🙂旧字段草稿" && old.client.insertions.isEmpty,
               "Lifecycle loss cannot clear a possibly different field or insert a stale final")
         check(replacement.client.document == "前🙂" && replacement.client.mutations.isEmpty,
@@ -1048,21 +1130,19 @@ struct VoiceControllerTests {
         check(h.client.document == "前🙂你好🙂", "Rime refresh cannot erase voice mark")
         callbacks.onFinal("你好")
         callbacks.onFinal("🙂")
-        try? await Task.sleep(for: .milliseconds(20))
-        check(correctionRequests.isEmpty, "Final ASR fragments do not start polishing before finalization")
+        for _ in 0..<100 where h.client.insertions.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        check(correctionRequests.map { $0.0 } == ["你好", "🙂"])
+        check(correctionRequests.allSatisfy { $0.1 == .defaultStyle })
+        check(h.controller.voice.isActive && h.client.document == "前🙂你好🙂" && h.client.insertions.count == 2)
         h.key()
-        callbacks.onFinalized("你好🙂")
-        try? await Task.sleep(for: .milliseconds(20))
-        check(correctionRequests.count == 1 && correctionRequests[0].0 == "你好🙂"
-              && correctionRequests[0].1 == .defaultStyle,
-              "The complete finalized transcript is polished exactly once with the default style")
-        check(h.client.document == "前🙂你好🙂" && h.client.insertions.count == 1)
-        check(h.client.insertions[0].replacementRange == NSRange(location: NSNotFound, length: 0))
+        callbacks.onFinalized()
+        check(h.client.insertions.allSatisfy { $0.replacementRange == NSRange(location: NSNotFound, length: 0) })
         check(h.client.mark.location == NSNotFound && !h.controller.voice.isActive)
-        callbacks.onFinalized("过期")
-        check(h.client.insertions.count == 1 && h.status.values.contains(.voiceFallback))
-        check(h.client.lengthReads == 1 && h.client.requests == [NSRange(location: 3, length: 4)],
-              "Voice reads back only the bounded inserted range for correction observation")
+        callbacks.onFinalized()
+        check(h.client.insertions.count == 2 && h.status.values.contains(.voiceFallback))
+        check(h.client.lengthReads == 2 && h.client.requests == [
+            NSRange(location: 3, length: 2), NSRange(location: 5, length: 2)
+        ], "Voice reads back only the bounded inserted range for each correction observation")
     }
 
     @MainActor static func applicationPolishRouting() async throws {
@@ -1090,10 +1170,13 @@ struct VoiceControllerTests {
             var requests: [(String, VoicePolishPrompt.Style)] = []
             h.controller.voice.correctionOverride = { text, style in requests.append((text, style)); return text }
             await h.start()
-            h.key(); h.fake.callbacks?.onFinalized("完整转写")
+            h.fake.callbacks?.onFinal("第一")
+            h.key()
+            h.fake.callbacks?.onFinal("第二")
+            h.fake.callbacks?.onFinalized()
             try? await Task.sleep(for: .milliseconds(20))
             let expected: VoicePolishPrompt.Style = scenario == "enabled" ? .custom("Custom style") : .defaultStyle
-            check(requests.count == 1 && requests[0].0 == "完整转写" && requests[0].1 == expected,
+            check(requests.map { $0.0 } == ["第一", "第二"] && requests.allSatisfy { $0.1 == expected },
                   "\(scenario) resolves one exact session style")
         }
 
@@ -1108,7 +1191,9 @@ struct VoiceControllerTests {
         _ = try snapshot.settings.saveVoicePolishRule(originalBundleIdentifier: "inkflow.recording-client",
             bundleIdentifier: "inkflow.recording-client", displayName: "Target App", isEnabled: true,
             prompt: "Style changed later")
-        snapshot.key(); snapshot.fake.callbacks?.onFinalized("快照转写")
+        snapshot.key()
+        snapshot.fake.callbacks?.onFinal("快照转写")
+        snapshot.fake.callbacks?.onFinalized()
         try? await Task.sleep(for: .milliseconds(20))
         check(snapshotRequests.count == 1 && snapshotRequests[0].1 == .custom("Style at start"),
               "A running voice session retains the style resolved from its captured starting target")
@@ -1117,7 +1202,9 @@ struct VoiceControllerTests {
         var disabledRequests = 0
         disabled.controller.voice.correctionOverride = { _, _ in disabledRequests += 1; return "unexpected" }
         await disabled.start()
-        disabled.key(); disabled.fake.callbacks?.onFinalized("离线原文")
+        disabled.key()
+        disabled.fake.callbacks?.onFinal("离线原文")
+        disabled.fake.callbacks?.onFinalized()
         try? await Task.sleep(for: .milliseconds(20))
         check(disabledRequests == 0 && disabled.client.document == "前🙂离线原文",
               "Global polishing off makes no correction request and commits the full raw transcript")
@@ -1141,7 +1228,8 @@ struct VoiceControllerTests {
             }
             if h.controller.voice.isActive { _ = h.controller.voice.validate() }
             check(!h.controller.voice.isActive)
-            callbacks.onFinal("迟到"); callbacks.onFinalized("迟到")
+            callbacks.onFinal("迟到")
+            callbacks.onFinalized()
             check(h.client.insertions.isEmpty && other.document == "保留")
             if [4, 5].contains(mode) { check(h.client.document == "前🙂") }
             else { check(h.client.document == "前🙂草稿", "Lost target is never cleared without lifecycle ownership") }
@@ -1176,16 +1264,16 @@ struct VoiceControllerTests {
         let final = VoiceHarness(); defer { final.close() }
         await final.start()
         let done = final.fake.callbacks!
-        done.onFinal("一次")
         final.key()
         final.client.onMutation = {
             final.client.onMutation = nil
             final.controller.commitComposition(final.client)
             check(!final.rightShift(true), "Final insertion cannot reenter a new gesture")
             check(!final.rightShift(false))
-            done.onFinalized("重复")
+            done.onFinalized()
         }
-        done.onFinalized("一次")
+        done.onFinal("一次")
+        done.onFinalized()
         check(final.client.insertions.count == 1 && final.client.document == "前🙂一次")
         let read = VoiceHarness(); defer { read.close() }
         await read.start()
@@ -1199,13 +1287,13 @@ struct VoiceControllerTests {
         let finish = VoiceHarness(); defer { finish.close() }
         await finish.start()
         let finishCallbacks = finish.fake.callbacks!
-        finishCallbacks.onFinal("不能提交")
+        finishCallbacks.onVolatile("不能提交")
         finish.key()
         finish.fake.onCancel = {
             finish.fake.onCancel = nil
             finish.controller.voice.cancel(.escape)
         }
-        finishCallbacks.onFinalized("不能提交")
+        finishCallbacks.onFinalized()
         check(finish.client.insertions.isEmpty && finish.client.document == "前🙂", "Cancellation during final service callback wins")
     }
 
@@ -1220,7 +1308,9 @@ struct VoiceControllerTests {
         nestedCallbacks.onVolatile("保留")
         check(nested.controller.voice.isActive && nested.client.document == "前🙂保留",
               "Nested commit during our marked-text delivery cannot cancel that delivery")
-        nested.key(); nestedCallbacks.onFinalized("保留")
+        nested.key()
+        nestedCallbacks.onFinal("保留")
+        nestedCallbacks.onFinalized()
         check(nested.client.insertions.count == 1)
         for matching in [true, false] {
             let h = VoiceHarness(); defer { h.close() }
@@ -1232,7 +1322,8 @@ struct VoiceControllerTests {
             check(!h.controller.voice.isActive, "Client commit ends the voice composition")
             check(h.client.document == (matching ? "前🙂" : "前🙂取消草稿"))
             check(other.document == "保留" && other.mutations.isEmpty)
-            callbacks.onFinal("迟到"); callbacks.onFinalized("迟到")
+            callbacks.onFinal("迟到")
+            callbacks.onFinalized()
             check(h.client.insertions.isEmpty && other.insertions.isEmpty)
         }
         let h = VoiceHarness(); defer { h.close() }
@@ -1258,7 +1349,7 @@ struct VoiceControllerTests {
             check(h.client.document == (matching ? "前🙂" : "前🙂旧草稿"),
                   "Only the synchronous matching original sender may clear its voice mark")
             check(other.document == "邻文保留" && other.mutations.isEmpty)
-            callbacks.onFinalized("迟到")
+            callbacks.onFinalized()
             check(h.client.insertions.isEmpty && other.insertions.isEmpty)
         }
         let nested = VoiceHarness(); defer { nested.close() }
@@ -1313,8 +1404,8 @@ struct VoiceControllerTests {
         check(raw == "张伟使用 Swift。", "An empty unknown snapshot preserves the primary ASR transcript")
         callbacks.onFinal(raw)
         h.controller.voice.stop()
-        callbacks.onFinalized(raw)
-        callbacks.onFinalized("重复")
+        callbacks.onFinalized()
+        callbacks.onFinalized()
         check(h.client.document == "前🙂" + raw && h.client.insertions.count == 1 && !h.controller.voice.isActive,
               "Unknown lexicon fallback inserts the production reranker's raw result exactly once")
 
@@ -1322,13 +1413,14 @@ struct VoiceControllerTests {
         for _ in 0..<20 { await Task.yield() }
         check(h.controller.voice.isActive && h.fake.starts == 2 && h.fake.snapshot == current,
               "The next session captures the now-ready learned entries")
-        callbacks.onFinalized("旧会话")
+        callbacks.onFinalized()
         check(h.controller.voice.isActive && h.client.insertions.count == 1,
               "Late callbacks from the fallback session cannot finish the next session")
         let personalized = VoiceAlternativeReranker.select(alternatives, snapshot: h.fake.snapshot!)
         check(personalized == "张玮使用 Swift。", "Ready entries restore production ASR personalization")
         h.controller.voice.stop()
-        h.fake.callbacks?.onFinalized(personalized)
+        h.fake.callbacks?.onFinal(personalized)
+        h.fake.callbacks?.onFinalized()
         check(h.client.document == "前🙂" + raw + personalized && h.client.insertions.count == 2,
               "The ready session inserts its personalized result once")
     }
@@ -1349,7 +1441,7 @@ struct VoiceControllerTests {
             }
             callbacks.onVolatile("迟到草稿")
             callbacks.onFinal("迟到")
-            callbacks.onFinalized("迟到")
+            callbacks.onFinalized()
             check(!h.controller.voice.isActive && h.fake.cancels == 1,
                   "Generation reset, reload, cancellation and deactivation invalidate unknown sessions")
             check(h.client.document == "前🙂" && h.client.mutations.isEmpty && h.client.insertions.isEmpty,
@@ -1388,7 +1480,9 @@ struct VoiceControllerTests {
         callbacks.onVolatile("二😀")
         check(h.client.document == "A二😀C" && h.client.mark == NSRange(location: 1, length: 3),
               "Successive previews replace the same selected UTF-16 span")
-        h.key(); callbacks.onFinalized("完成")
+        h.key()
+        callbacks.onFinal("完成")
+        callbacks.onFinalized()
         check(h.client.document == "A完成C" && h.client.insertions.count == 1,
               "The final transcript replaces the selected text exactly once")
         check(h.client.insertions[0].replacementRange == NSRange(location: NSNotFound, length: 0))
@@ -1411,10 +1505,12 @@ struct VoiceControllerTests {
             switch outcome {
             case 0: h.controller.voice.cancel(.escape)
             case 1: callbacks.onFailure()
-            case 2: h.key(); callbacks.onFinalized("")
+            case 2:
+                h.key()
+                callbacks.onFinalized()
             case 3: h.controller.commitComposition(h.client)
             default:
-                callbacks.onFinal("最终")
+                callbacks.onVolatile("最终")
                 preview = h.client.document
                 selection = h.client.selection
                 mark = h.client.mark
@@ -1424,7 +1520,7 @@ struct VoiceControllerTests {
                     h.fake.onCancel = nil
                     h.controller.voice.cancel(.escape)
                 }
-                callbacks.onFinalized("最终")
+                callbacks.onFinalized()
             }
             try? await Task.sleep(for: .milliseconds(20))
             check(h.client.document == preview && h.client.selection == selection && h.client.mark == mark,
@@ -1446,7 +1542,9 @@ struct VoiceControllerTests {
         let callbacks = h.fake.callbacks!
         callbacks.onVolatile("实时")
         check(h.client.document == "浮层实时", "Host-reported selection does not redirect focused preview delivery")
-        h.key(); callbacks.onFinalized("提交")
+        h.key()
+        callbacks.onFinal("提交")
+        callbacks.onFinalized()
         check(h.client.document == "浮层提交" && h.client.insertions.count == 1,
               "Focused target receives one final insertion despite a cross-surface reported selection")
     }
@@ -1591,7 +1689,7 @@ struct VoiceControllerTests {
         other.testBundleID = h.client.testBundleID
         h.focused = other
         _ = h.controller.voice.validate()
-        callbacks.onFinalized("迟到")
+        callbacks.onFinalized()
         check(h.client.document == oldPreview && other.document == "新字段",
               "Target loss never restores or submits text into either stale or newly focused clients")
         check(h.client.insertions.isEmpty && other.mutations.isEmpty)
@@ -1617,7 +1715,8 @@ struct VoiceControllerTests {
         await h.start()
         let callbacks = h.fake.callbacks!
         callbacks.onFinal("未提交")
-        h.key(); callbacks.onFinalized("未提交")
+        h.key()
+        callbacks.onFinalized()
         check(h.controller.voice.isActive && h.status.values.last == .voiceCorrecting)
         h.key(53, [])
         try? await Task.sleep(for: .milliseconds(20))
