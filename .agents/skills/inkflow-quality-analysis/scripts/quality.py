@@ -60,17 +60,24 @@ def type_set(column, types):
     return f"{column} IN ({','.join(repr(name) for name in types)})"
 
 
+FIRST_CHOICE_COUNTERS = {
+    'known_rank': 'valid AND display_rank IS NOT NULL',
+    'top1_selected': 'valid AND display_rank=1',
+    'known_rank_with_window': 'valid AND display_rank IS NOT NULL AND commit_reverted IS NOT NULL',
+    'top1_kept': 'valid AND display_rank=1 AND commit_reverted=0',
+    'top1_reverted': 'valid AND display_rank=1 AND commit_reverted=1',
+}
 COUNTERS = {
     'committed': "outcome='committed'", 'unknown': "outcome='unknown'", 'reverted': "outcome='reverted'",
     'edited': "outcome='edited'", 'cancelled': "outcome='cancelled'", 'interrupted': "outcome='interrupted'",
     'tentative': "outcome='tentative'", 'regular_issued': 'regular_committed AND insertion_issued=1',
     'regular_not_issued': 'regular_committed AND insertion_issued=0',
     'regular_insertion_unknown': 'regular_committed AND insertion_issued IS NULL',
-    'valid': 'valid', 'known_rank': 'valid AND display_rank IS NOT NULL',
+    'valid': 'valid',
+    **FIRST_CHOICE_COUNTERS,
     'unknown_rank': 'valid AND display_rank IS NULL',
     'comparable': COMPARABLE,
     'first_page_unavailable': 'valid AND display_rank IS NOT NULL AND first_page_top1 IS NULL',
-    'top1_selected': 'valid AND display_rank=1',
     'top3_selected': 'valid AND display_rank BETWEEN 1 AND 3',
     'top1_matches': 'valid AND display_rank IS NOT NULL AND top1_match',
     'truncated': 'page_history_truncated=1',
@@ -238,6 +245,7 @@ def ctes(args):
           r.settings_fingerprint,
           COALESCE(r.measurement_fingerprint,'unknown') AS measurement_fingerprint,
           r.build_identity, m.insertion_issued, m.text AS commit_text, {WINDOW_COLUMNS},
+          CASE WHEN w.commit_id IS NOT NULL THEN COALESCE({REVERTED},0) END AS commit_reverted,
           json_extract(r.build_metadata_json,'$.appVersion') AS app_version,
           json_extract(r.build_metadata_json,'$.appBuild') AS app_build,
           json_extract(r.build_metadata_json,'$.sourceRevision') AS source_revision,
@@ -352,8 +360,12 @@ def ratio(row, numerators, denominators):
     return sum(row[key] for key in numerators) / denominator if denominator else None
 
 
+def first_choice_rates(row, available):
+    set_rate(row, 'top1_rate', 'top1', ('top1_selected',), ('known_rank',), available)
+    set_rate(row, 'radj_rate', 'radj', ('top1_kept',), ('known_rank_with_window',), available)
+
+
 def rates(row, status=None):
-    row['top1_rate'] = row['top1_selected'] / row['known_rank'] if row['known_rank'] else None
     row['top3_rate'] = row['top3_selected'] / row['known_rank'] if row['known_rank'] else None
     row['top1_match_rate'] = row['top1_matches'] / row['comparable'] if row['comparable'] else None
     for name, (numerators, denominators, _) in DECISION_RATES.items():
@@ -362,8 +374,9 @@ def rates(row, status=None):
         status = ('unavailable_unknown_measurement_fingerprint'
                   if row.get('measurement_fingerprint') == 'unknown'
                   else 'available_within_measurement_fingerprint')
-    if status != 'available_within_measurement_fingerprint':
-        row['top1_rate'] = None
+    available = status == 'available_within_measurement_fingerprint'
+    first_choice_rates(row, available)
+    if not available:
         row['top3_rate'] = None
         row['top1_match_rate'] = None
         for name in DECISION_RATES:
@@ -450,6 +463,10 @@ def revision_identity_coverage(revisions):
     return result
 
 
+def first_choice_sql():
+    return ', '.join(f'COALESCE(SUM({condition}),0) AS {key}' for key, condition in FIRST_CHOICE_COUNTERS.items())
+
+
 def summary(db, args):
     sql, parameters = ctes(args)
     group = ','.join(GROUP)
@@ -461,7 +478,16 @@ def summary(db, args):
     run_filter = ' WHERE source_id=:source' if getattr(args, 'source', None) else ''
     run_parameters = {'source': args.source} if run_filter else {}
     run_sql = ','.join(f"COALESCE(SUM(json_extract(stats_json,'$.{key}')),0) AS {key}" for key in run_counters)
-    return dict(coverage=coverage(db, sql, parameters),
+    totals = coverage(db, sql, parameters)
+    buckets = {length: dict.fromkeys(FIRST_CHOICE_COUNTERS, 0) for length in SELECTION_LENGTHS}
+    grouped = rows(db, sql + f'''SELECT {SELECTION_LENGTH_SQL} AS selection_length, {first_choice_sql()}
+        FROM observations WHERE selected_length>0 GROUP BY selection_length''', parameters)
+    for row in grouped:
+        buckets[row.pop('selection_length')] = row
+    for bucket in buckets.values():
+        first_choice_rates(bucket, totals['quality_rate_status'] == 'available_within_measurement_fingerprint')
+    totals['by_selection_length'] = buckets
+    return dict(coverage=totals,
                 learning_effectiveness=effectiveness(db, args),
                 identity_coverage=identity_coverage(db, sql, parameters, 'observations', 'filtered_decisions'),
                 groups=[rates(g) for g in groups], rank_counts=ranks,
@@ -519,9 +545,11 @@ def effectiveness(db, args):
                 voice=voice, canonical_lexicon=canonical, candidate_learning=learning_acts)
 
 
-TREND_COUNTERS = ('decisions', 'valid', 'known_rank', 'unknown_rank', 'comparable',
-                  'first_page_unavailable', 'top1_selected', 'top3_selected', 'top1_matches',
+TREND_COUNTERS = ('decisions', 'valid', *FIRST_CHOICE_COUNTERS, 'unknown_rank', 'comparable',
+                  'first_page_unavailable', 'top3_selected', 'top1_matches',
                   'paged_selected', 'text_free', 'length_unavailable') + SCORECARD_COUNTERS
+SELECTION_LENGTH_SQL = """CASE WHEN selected_length=1 THEN '1' WHEN selected_length=2 THEN '2'
+        WHEN selected_length>=3 THEN '3+' END"""
 SELECTION_LENGTHS = ('1', '2', '3+')
 Z95 = NormalDist().inv_cdf(0.975)
 
@@ -575,15 +603,13 @@ def trend_metric(items, lengths=True, composition_rates=()):
         status = 'unavailable_unknown_measurement_fingerprint'
     else:
         status = 'unavailable_across_measurement_fingerprints'
-    result['top1_rate'] = (result['top1_selected'] / result['known_rank']
-                           if result['known_rank'] and status == 'available_within_measurement_fingerprint' else None)
     result['top3_rate'] = (result['top3_selected'] / result['known_rank']
                            if result['known_rank'] and status == 'available_within_measurement_fingerprint' else None)
     result['top1_match_rate'] = (result['top1_matches'] / result['comparable']
                                  if result['comparable'] and status == 'available_within_measurement_fingerprint' else None)
     result['paged_rate'] = (result['paged_selected'] / result['known_rank']
                             if result['known_rank'] and status == 'available_within_measurement_fingerprint' else None)
-    for name in ('top1', 'top3', 'paged'):
+    for name in ('top3', 'paged'):
         if result[f'{name}_rate'] is None:
             result[f'{name}_wilson_low'] = None
             result[f'{name}_wilson_high'] = None
@@ -591,6 +617,7 @@ def trend_metric(items, lengths=True, composition_rates=()):
             result[f'{name}_wilson_low'], result[f'{name}_wilson_high'] = wilson(
                 result[f'{name}_selected'], result['known_rank'])
     available = status == 'available_within_measurement_fingerprint'
+    first_choice_rates(result, available)
     for name, (numerators, denominators, interval) in DECISION_RATES.items():
         set_rate(result, name, interval, numerators, denominators, available)
     result['quality_rate_status'] = status
@@ -632,11 +659,10 @@ def trend(db, args):
     fields = ','.join([
         'COUNT(*) AS decisions',
         "COALESCE(SUM(valid),0) AS valid",
-        "COALESCE(SUM(valid AND display_rank IS NOT NULL),0) AS known_rank",
+        first_choice_sql(),
         "COALESCE(SUM(valid AND display_rank IS NULL),0) AS unknown_rank",
         "COALESCE(SUM(valid AND display_rank IS NOT NULL AND first_page_top1 IS NOT NULL),0) AS comparable",
         "COALESCE(SUM(valid AND display_rank IS NOT NULL AND first_page_top1 IS NULL),0) AS first_page_unavailable",
-        "COALESCE(SUM(valid AND display_rank=1),0) AS top1_selected",
         "COALESCE(SUM(valid AND display_rank BETWEEN 1 AND 3),0) AS top3_selected",
         "COALESCE(SUM(valid AND display_rank IS NOT NULL AND top1_match),0) AS top1_matches",
         "COALESCE(SUM(valid AND display_rank IS NOT NULL AND page>0),0) AS paged_selected",
@@ -644,10 +670,8 @@ def trend(db, args):
         "COALESCE(SUM(valid AND display_rank IS NOT NULL AND selected_length IS NULL),0) AS length_unavailable",
         *(f'COALESCE(SUM({COUNTERS[key]}),0) AS {key}' for key in SCORECARD_COUNTERS),
     ])
-    length = """CASE WHEN selected_length=1 THEN '1' WHEN selected_length=2 THEN '2'
-        WHEN selected_length>=3 THEN '3+' END"""
     grouped = rows(db, sql + f"""SELECT date(composition_started_at,'localtime') AS local_day,
-        text_kind,measurement_fingerprint,{length} AS selection_length,{fields} FROM observations
+        text_kind,measurement_fingerprint,{SELECTION_LENGTH_SQL} AS selection_length,{fields} FROM observations
         GROUP BY local_day,text_kind,measurement_fingerprint,selection_length
         ORDER BY local_day,text_kind,measurement_fingerprint,selection_length""", parameters)
     latest_measurement = db.execute(sql + """SELECT measurement_fingerprint FROM observations

@@ -456,7 +456,8 @@ def revert_fixture(path):
         """A commit of `count` characters and, given an `end`, the window that closes after it."""
         return dict(text=text, count=count, kind=kind, window=None if end is None else (end, elapsed, counts))
 
-    def add(cid, started, *commits, run='run', revision='rev1', app='app', text_kind='chinese', links=None):
+    def add(cid, started, *commits, run='run', revision='rev1', app='app', text_kind='chinese', links=None,
+            rank=1):
         """Windows of the previous composition's commits ride this one. A decision links to each `candidate` commit,
         or to the commits at the positions in `links`."""
         windows = list(carried)
@@ -474,13 +475,16 @@ def revert_fixture(path):
             links = [position for position, spec in enumerate(commits) if spec['kind'] == 'candidate']
         for sequence, position in enumerate(links):
             word = commits[position]['text']
+            candidates = [dict(text=str(i), displayIndex=i, displayRank=i + 1, nativeIndex=i, nativeRank=i + 1)
+                          for i in range(rank)]
+            candidates[-1]['text'] = word
             page = dict(generation=7, rawInput='code', caret=4, selectedPrefix='', selectedPrefixValid=True,
                         precedingContext='', configurationRevisionID=revision, configuration={}, page=0, pageSize=9,
                         highlightedDisplayIndex=0, presentation='candidates_requested', capturedAt=started,
-                        candidates=[dict(text=word, displayIndex=0, displayRank=1, nativeIndex=0, nativeRank=1)])
+                        candidates=candidates)
             insert(db, 'candidate_decisions', id=f'decision-{cid}-{sequence}', composition_id=cid,
                    config_revision_id=revision, commit_id=f'commit-{cid}-{position}', occurred_at=started,
-                   sequence=sequence, trigger='space', outcome='committed', selected_display_index=0,
+                   sequence=sequence, trigger='space', outcome='committed', selected_display_index=rank - 1,
                    selected_text=word, text_kind=text_kind, snapshot_json=json.dumps(page, ensure_ascii=False),
                    visited_pages_json='[]', page_history_truncated=0, dropped_page_count=0,
                    operations_json=json.dumps(OPS), regular_ranked_selection=1, matches_custom_phrase=0,
@@ -488,19 +492,19 @@ def revert_fixture(path):
 
     add('old1', REVERT_OLD, commit('旧', 1, 'next_code', deletions=1, leadingDeletions=1),
         run='old', revision='rev2')
-    add('d2a', OLDER, commit('朋友', 2, 'timeout', 10000))
-    add('d2b', OLDER, commit('朋友', 2, 'next_code', deletions=1, leadingDeletions=1))
+    add('d2a', OLDER, commit('朋友', 2, 'timeout', 10000), rank=2)
+    add('d2b', OLDER, commit('朋友', 2, 'next_code', deletions=1, leadingDeletions=1), rank=3)
     add('d2c', OLDER, commit('朋友', 2, 'next_code', deletions=2, leadingDeletions=2))
     add('d1a', DAY_BEFORE, commit('你', 1, 'next_code', deletions=1, leadingDeletions=1))
-    add('d1b', DAY_BEFORE, commit('你好', 2, 'client_changed', 250))
+    add('d1b', DAY_BEFORE, commit('你好', 2, 'client_changed', 250), rank=4)
     add('full', STAMP, commit('你好', 2, 'next_code', 1500, deletions=2, leadingDeletions=2))
     add('over', STAMP, commit('你好', 2, 'next_code', deletions=5, leadingDeletions=5))
-    add('short', STAMP, commit('你好', 2, 'next_code', deletions=1, leadingDeletions=1))
-    add('split', STAMP, commit('你好', 2, 'timeout', 10000, deletions=2, leadingDeletions=1, directText=1))
+    add('short', STAMP, commit('你好', 2, 'next_code', deletions=1, leadingDeletions=1), rank=5)
+    add('split', STAMP, commit('你好', 2, 'timeout', 10000, deletions=2, leadingDeletions=1, directText=1), rank=6)
     add('undo', STAMP, commit('你好', 2, 'deactivated', undo=1, leadingUndo=1))
-    add('undo_late', STAMP, commit('你好', 2, 'next_code', directText=1, undo=1))
-    add('forward', STAMP, commit('你好', 2, 'next_code', forwardDeletions=3, leadingForwardDeletions=3))
-    add('idle_timeout', STAMP, commit('你好', 2, 'timeout', 10000))
+    add('undo_late', STAMP, commit('你好', 2, 'next_code', directText=1, undo=1), rank=7)
+    add('forward', STAMP, commit('你好', 2, 'next_code', forwardDeletions=3, leadingForwardDeletions=3), rank=8)
+    add('idle_timeout', STAMP, commit('你好', 2, 'timeout', 10000), rank=9)
     add('idle_client', STAMP, commit('你好', 2, 'client_changed', 250))
     add('nowindow', STAMP, commit('你好', 2), app='app.nowindow')
     add('zero_kept', STAMP, commit('', 0, 'next_code', deletions=3, leadingDeletions=3))
@@ -1669,6 +1673,39 @@ class QueryTests(unittest.TestCase):
                         self.assertLessEqual(metric['revert_wilson_low'], metric['revert_rate'], label)
                         self.assertLessEqual(metric['revert_rate'], metric['revert_wilson_high'], label)
 
+    def assert_radj(self, metric, kept, observed, reverted):
+        self.assertEqual(metric['top1_reverted'], reverted)
+        self.assertEqual((metric['top1_kept'], metric['known_rank_with_window']), (kept, observed))
+        self.assertEqual(metric['radj_rate'], kept / observed if observed else None)
+        self.assertEqual((metric['radj_wilson_low'], metric['radj_wilson_high']), self.quality.wilson(kept, observed))
+
+    def test_kept_first_choices_count_decisions_with_observed_commits(self):
+        series = self.revert_trend()['series']
+        month = series['overall'][-1]['rolling_28d']
+        self.assertEqual((month['top1_selected'], month['known_rank']), (16, 24))
+        self.assert_radj(month, 4, 23, 11)
+        self.assert_radj(series['chinese'][-1]['rolling_28d'], 3, 21, 10)
+        self.assert_radj(series['english'][-1]['rolling_7d'], 1, 2, 1)
+        self.assert_radj(series['overall'][-2]['daily'], 4, 18, 9)
+        self.assert_radj(series['overall'][-1]['daily'], 0, 0, 0)
+        self.assert_radj(self.revert_trend('--app', 'app.nowindow')['series']['overall'][-1]['rolling_28d'], 0, 0, 0)
+        summary = self.result('summary', '--since', '2026-08-18', '--until', '2026-09-08', db=self.revert_db())
+        self.assert_radj(summary['coverage'], 4, 23, 11)
+        self.assert_radj(next(g for g in summary['groups'] if g['text_kind'] == 'chinese'), 3, 21, 10)
+        for metric in (month, summary['coverage']):
+            buckets = metric['by_selection_length']
+            self.assert_radj(buckets['1'], 0, 1, 1)
+            self.assert_radj(buckets['2'], 2, 19, 9)
+            self.assert_radj(buckets['3+'], 1, 1, 0)
+            two = buckets['2']
+            self.assertEqual(two['top1_rate'], 12 / 20)
+            self.assertEqual((two['top1_wilson_low'], two['top1_wilson_high']), self.quality.wilson(12, 20))
+        pooled = self.result('summary', db=self.revert_db())['coverage']
+        for metric in (pooled, pooled['by_selection_length']['1']):
+            self.assertIsNone(metric['radj_rate'])
+            self.assertIsNone(metric['radj_wilson_low'])
+            self.assertIsNone(metric['radj_wilson_high'])
+
     def test_revert_counters_by_hand(self):
         trend = self.revert_trend()
         scope = trend['metric_scope']
@@ -1783,6 +1820,7 @@ class QueryTests(unittest.TestCase):
                 self.assertEqual(imported[key], local[key], key)
         month = exports_only['series']['overall'][-1]['rolling_28d']
         self.assert_revert(month, 22, 10, (0.2692, 0.6534))
+        self.assert_radj(month, 4, 23, 11)
         document = json.loads(exported.read_text())
         document['source_id'] = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
         other = Path(self.temp.name) / 'revert-b.json'
@@ -1797,6 +1835,8 @@ class QueryTests(unittest.TestCase):
         window = ('--since', '2026-08-18', '--until', '2026-09-08')
         local_summary = self.result('summary', *window, db=db)['coverage']
         imported_summary = self.result('summary', *window, '--exports-only', '--input', str(exported), db=db)
+        self.assert_radj(imported_summary['coverage'], 4, 23, 11)
+        self.assertEqual(imported_summary['coverage']['by_selection_length'], local_summary['by_selection_length'])
         for key in (*REVERT_COUNTER_FIELDS, 'revert_rate'):
             self.assertEqual(imported_summary['coverage'][key], local_summary[key], key)
         both_summary = self.result('summary', *window, *both, db=db)['coverage']
