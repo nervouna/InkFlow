@@ -131,7 +131,7 @@ final class IFInputControllerVoice {
     private func gestureDown(_ binding: ShortcutBinding, holdBinding: ShortcutBinding,
                              toggleBinding: ShortcutBinding, client: IMKTextInput?) -> Bool {
         if rightDownAt != nil { return gestureBinding == binding }
-        guard !isDelivering || token != nil else { return false }
+        guard !isDelivering || ownsVoiceMark else { return false }
         let now = gestureTime()
         secondTap = binding == toggleBinding && firstTapBinding == binding && (firstTapDown.map { now - $0 <= 0.350 } ?? false)
         rightDownAt = now; gestureBinding = binding
@@ -293,7 +293,7 @@ final class IFInputControllerVoice {
         let polish = controller.settings.voicePolishEnabled && !(controller.settings.voice.service is VoiceRecognitionFixture)
         var sequence = 0
         var correct: VoiceSession.Correction?
-        if polish { correct = { [weak self] text in
+        if polish { correct = { [weak self] text, previous in
             guard let self, self.epoch == expected, let id = self.token else { throw CancellationError() }
             sequence += 1
             let index = sequence, started = ContinuousClock.now
@@ -302,8 +302,8 @@ final class IFInputControllerVoice {
                 let result: String
                 if let correctionOverride { result = try await correctionOverride(text, style) }
                 else {
-                    result = try await VoiceCorrectionClient().correct(text: text, style: style,
-                                                                        configuration: configuration)
+                    result = try await VoiceCorrectionClient().correct(text: text, previous: previous,
+                                                                        style: style, configuration: configuration)
                 }
                 try Task.checkCancellation()
                 let duration = started.duration(to: .now).components
@@ -315,16 +315,11 @@ final class IFInputControllerVoice {
                 throw error
             }
         } }
-        var aliasEvidence: VoiceAliasRewriter.Result?
-        let model = VoiceSession(limits: sessionLimits, applyAliases: { [weak self] transcript in
-            let result = VoiceAliasRewriter.result(transcript, snapshot: aliasSnapshot)
-            if result.hitCount > 0 {
-                self?.emitEffectiveness(.init(source: .voiceAlias, event: .hit, count: result.hitCount))
-                aliasEvidence = result
-            }
-            return result.text
+        let model = VoiceSession(limits: sessionLimits, aliases: aliasSnapshot, onAliasHit: { [weak self] count in
+            self?.emitEffectiveness(.init(source: .voiceAlias, event: .hit, count: count))
         }, correct: correct,
             onPreview: { [weak self] text in self?.preview(text, epoch: expected) },
+            onCommit: { [weak self] commit in self?.commit(commit, epoch: expected) },
             onRequestFinalize: { [weak self] id in
                 guard let self, self.epoch == expected else { return }
                 self.stopped = true
@@ -332,10 +327,11 @@ final class IFInputControllerVoice {
                 self.controller?.statusPresentation?.hide()
                 self.controller?.settings.voice.service.stop(id: id)
             }, onFinish: { [weak self] outcome in
-                self?.finish(outcome, epoch: expected, aliasEvidence: aliasEvidence)
+                self?.finish(outcome, epoch: expected)
             })
         session = model
-        let id = model.start(); token = id
+        let id = model.start(continuous: !held)
+        token = id
         controller.ai.invalidate(.commit)
         controller.candidatePresentation?.hideCandidates()
         show(held ? .voiceRecordingHold : .voiceRecordingToggle)
@@ -350,10 +346,10 @@ final class IFInputControllerVoice {
                 }, onVolatile: { [weak self] text in
                     guard let self, self.epoch == expected, self.validate() else { return }
                     self.session?.receiveVolatile(text, id: id)
-                }, onFinalized: { [weak self] text in
+                }, onFinalized: { [weak self] in
                     guard let self, self.epoch == expected, self.validate() else { return }
                     if polish { self.show(.voiceCorrecting) }
-                    self.session?.finalized(transcript: text, id: id)
+                    self.session?.finalized(id: id)
                 }, onFailure: { [weak self] in
                     guard let self, self.epoch == expected else { return }
                     self.session?.recognitionFailed(id: id)
@@ -427,7 +423,7 @@ final class IFInputControllerVoice {
         if let oldToken {
             oldModel?.cancel(id: oldToken)
             controller?.settings.voice.service.cancel()
-            VoiceDiagnostics.emit(.cancelled, id: oldToken, reason: reason)
+            VoiceDiagnostics.emit(.cancelled, id: oldToken, reason: reason, sequence: oldModel?.committedCount)
         }
         if !isDelivering, token == nil, Self.activeOwner === self { Self.activeOwner = nil }
         guard epoch == cancellationEpoch else { return }
@@ -442,63 +438,71 @@ final class IFInputControllerVoice {
         }
     }
 
-    private func finish(_ outcome: VoiceSession.Outcome, epoch expected: UInt64,
-                        aliasEvidence: VoiceAliasRewriter.Result? = nil) {
-        guard epoch == expected, let id = token else { return }
+    private func commit(_ commit: VoiceSession.Commit, epoch expected: UInt64) {
+        guard epoch == expected, let id = token, validate(), let owned = target else { return }
+        beginDelivery()
+        defer { endDelivery() }
+        discardLearningObservation()
+        let insertionStart = selectedTextTransaction ? nil :
+            ownedInsertionStart(owned.client, expected: owned, revision: expected)
+        guard epoch == expected, validate() else { return }
+        VoiceDiagnostics.emit(.submitted, id: id, sequence: commit.sequence)
+        guard epoch == expected, validate() else { return }
+        ownsVoiceMark = false
+        selectedTextTransaction = false
+        owned.client.insertText(commit.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        VoiceDiagnostics.emit(.insertionReturned, id: id, sequence: commit.sequence)
+        let retained = commit.segment.aliases.retainedHitCount(in: commit.text)
+        if retained > 0 {
+            emitEffectiveness(.init(source: .voiceAlias, event: .laterReuse, count: retained))
+        }
+        guard epoch == expected, let insertionStart else { return }
+        let observation = VoiceCorrectionObservation.capture(
+            operationID: UUID(), client: owned.client, sessionRevision: expected,
+            insertionRange: NSRange(location: insertionStart, length: commit.text.utf16.count),
+            rawFinal: commit.segment.raw, insertedFinal: commit.text,
+            validateTarget: {
+                self.currentLearningTarget(owned.client, expected: owned, revision: expected)
+            })
+        if let observation {
+            learningTarget = owned
+            scheduleLearningExpiry(learning.begin(observation))
+        }
+    }
+
+    private func finish(_ outcome: VoiceSession.Outcome, epoch expected: UInt64) {
+        guard epoch == expected, token != nil else { return }
         switch outcome {
         case .cancelled: cancel(.deactivated)
         case .failed:
-            cancel(.recognition); show(.voiceFailed)
-        case .completed(let rawFinal, let text, let fallback):
+            cancel(.recognition)
+            show(.voiceFailed)
+        case .completed(let fallback):
             emitEffectiveness(.init(source: .voiceSession, event: .finalized))
-            guard validate(), let owned = target else { return }
-            if text.isEmpty { cancel(.none); return }
-            let insertionStart = selectedTextTransaction ? nil :
-                ownedInsertionStart(owned.client, expected: owned, revision: expected)
+            guard epoch == expected, validate(), let owned = target else { return }
+            if session?.committedCount == 0 {
+                cancel(.none)
+                return
+            }
             beginDelivery()
             defer { endDelivery() }
             cleanupPending = ownsVoiceMark ? owned : nil
-            cleanupLeavesMarkedText = ownsVoiceMark && selectedTextTransaction
             resetGesture()
-            epoch &+= 1; token = nil; session = nil; target = nil; held = false
+            token = nil
+            session = nil
+            target = nil
+            held = false
             ownsVoiceMark = false
             selectedTextTransaction = false
             pendingStop = nil
-            startTask?.cancel(); startTask = nil
-            let deliveryEpoch = epoch
+            startTask?.cancel()
+            startTask = nil
             controller?.settings.voice.service.cancel()
-            guard epoch == deliveryEpoch else { return }
-            guard let actual = readTarget(epoch: deliveryEpoch), owned.sameIdentity(actual) else {
-                cleanupPending = nil; cleanupLeavesMarkedText = false
-                controller?.statusPresentation?.hide()
-                return
-            }
-            cleanupPending = nil; cleanupLeavesMarkedText = false
-            VoiceDiagnostics.emit(.submitted, id: id)
-            owned.client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-            VoiceDiagnostics.emit(.insertionReturned, id: id)
-            if let aliasEvidence {
-                let retained = aliasEvidence.retainedHitCount(in: text)
-                if retained > 0 {
-                    emitEffectiveness(.init(source: .voiceAlias, event: .laterReuse, count: retained))
-                }
-            }
-            guard epoch == deliveryEpoch else { return }
-            if let insertionStart {
-                let observation = VoiceCorrectionObservation.capture(
-                    operationID: id, client: owned.client, sessionRevision: deliveryEpoch,
-                    insertionRange: NSRange(location: insertionStart, length: text.utf16.count),
-                    rawFinal: rawFinal, insertedFinal: text,
-                    validateTarget: {
-                        self.currentLearningTarget(owned.client, expected: owned, revision: deliveryEpoch)
-                    })
-                if let observation {
-                    learningTarget = owned
-                    scheduleLearningExpiry(learning.begin(observation))
-                }
-            }
+            guard epoch == expected else { return }
             controller?.statusPresentation?.hide()
-            if fallback { show(.voiceFallback, client: owned.client) }
+            if fallback, let actual = readTarget(epoch: expected), owned.sameIdentity(actual) {
+                show(.voiceFallback, client: owned.client)
+            }
         }
     }
 

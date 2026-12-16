@@ -1,9 +1,11 @@
 import Foundation
+import InkFlowDomain
 
 @MainActor
 final class VoiceSession {
     struct Limits: Sendable {
-        var recording: Duration = .seconds(120)
+        var silence: Duration = .seconds(30)
+        var backstop: Duration = .seconds(1800)
         var tail: Duration = .seconds(10)
         var correctionWait: Duration = .seconds(20)
         var segments = 512
@@ -11,109 +13,163 @@ final class VoiceSession {
     }
     enum Failure: Equatable { case boundExceeded, recognitionFailed, finalizationTimedOut }
     enum Outcome: Equatable {
-        case completed(rawFinal: String, insertedFinal: String, usedRawFallback: Bool)
+        case completed(usedRawFallback: Bool)
         case cancelled
         case failed(Failure)
     }
-    typealias Correction = @MainActor (String) async throws -> String
+    struct Segment {
+        let raw: String
+        let aliases: VoiceAliasRewriter.Result
+    }
+    struct Commit {
+        let segment: Segment
+        let text: String
+        let sequence: Int
+    }
+    typealias Correction = @MainActor (String, String?) async throws -> String
+    typealias Sleep = @MainActor (Duration) async throws -> Void
     private let limits: Limits
-    private let applyAliases: (String) -> String
+    private let sleep: Sleep
+    private let aliases: VoiceAliasSnapshot
+    private let onAliasHit: (Int) -> Void
     private let correct: Correction?
     private let onPreview: (String) -> Void
+    private let onCommit: (Commit) -> Void
     private let onRequestFinalize: (UUID) -> Void
     private let onFinish: (Outcome) -> Void
     private(set) var id: UUID?
+    private(set) var committedCount = 0
     private var stopped = false
-    private var finalTranscript: String?
-    private var aliasedTranscript: String?
-    private var segments: [String] = []
-    private var shownTranscript: String?
-    private var corrected: String?
+    private var recognitionEnded = false
+    private var pending: [Segment] = []
+    private var volatile = ""
+    private var previous: String?
     private var rawFallback = false
+    private var delivering = false
     private var worker: Task<Void, Never>?
-    private var recordingTimer: Task<Void, Never>?
+    private var silenceTimer: Task<Void, Never>?
+    private var backstopTimer: Task<Void, Never>?
     private var tailTimer: Task<Void, Never>?
     private var correctionTimer: Task<Void, Never>?
+    private var stopTimer: Task<Void, Never>?
 
-    init(limits: Limits = .init(), applyAliases: @escaping (String) -> String = { $0 },
+    init(limits: Limits = .init(), sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+         aliases: VoiceAliasSnapshot = .unknown(), onAliasHit: @escaping (Int) -> Void = { _ in },
          correct: Correction? = nil,
          onPreview: @escaping (String) -> Void,
+         onCommit: @escaping (Commit) -> Void,
          onRequestFinalize: @escaping (UUID) -> Void,
          onFinish: @escaping (Outcome) -> Void) {
-        self.limits = limits; self.applyAliases = applyAliases; self.correct = correct
-        self.onPreview = onPreview; self.onRequestFinalize = onRequestFinalize; self.onFinish = onFinish
+        self.limits = limits
+        self.sleep = sleep
+        self.aliases = aliases
+        self.onAliasHit = onAliasHit
+        self.correct = correct
+        self.onPreview = onPreview
+        self.onCommit = onCommit
+        self.onRequestFinalize = onRequestFinalize
+        self.onFinish = onFinish
     }
 
-    @discardableResult func start() -> UUID {
+    @discardableResult func start(continuous: Bool = false) -> UUID {
         if let id { cancel(id: id) }
         if let id { return id }
         let token = UUID()
-        id = token; stopped = false; finalTranscript = nil; aliasedTranscript = nil
-        segments = []; corrected = nil; rawFallback = false
-        shownTranscript = nil
-        recordingTimer = timer(after: limits.recording, id: token) { session in
-            session.stop(id: token)
+        id = token
+        stopped = false
+        recognitionEnded = false
+        rawFallback = false
+        committedCount = 0
+        if continuous {
+            backstopTimer = timer(after: limits.backstop, id: token) { $0.stop(id: token) }
+            resetSilence(id: token)
         }
         return token
     }
 
+    private func resetSilence(id token: UUID) {
+        guard !stopped, backstopTimer != nil else { return }
+        silenceTimer?.cancel()
+        silenceTimer = timer(after: limits.silence, id: token) { $0.stop(id: token) }
+    }
+
+    private var pendingText: String { pending.map(\.raw).joined() }
+
     func receiveVolatile(_ text: String, id token: UUID) {
-        guard id == token, finalTranscript == nil else { return }
-        let preview = segments.joined() + text
-        guard preview.utf16.count <= limits.textUTF16 else { finish(.failed(.boundExceeded)); return }
-        shownTranscript = preview
+        guard id == token, !recognitionEnded, volatile != text else { return }
+        let preview = pendingText + text
+        guard preview.utf16.count <= limits.textUTF16 else { return finish(.failed(.boundExceeded)) }
+        if !text.isEmpty { resetSilence(id: token) }
+        volatile = text
         onPreview(preview)
     }
 
     func receiveFinal(_ text: String, id token: UUID) {
-        guard id == token, finalTranscript == nil, !text.isEmpty else { return }
-        guard segments.count < limits.segments,
-              segments.joined().utf16.count + text.utf16.count <= limits.textUTF16 else {
-            finish(.failed(.boundExceeded)); return
+        guard id == token, !recognitionEnded, !text.isEmpty else { return }
+        volatile = ""
+        resetSilence(id: token)
+        enqueue(text)
+        guard id == token else { return }
+        if correct != nil { onPreview(pendingText) }
+        advance(id: token)
+    }
+
+    private func enqueue(_ text: String) {
+        guard pending.count < limits.segments, pendingText.utf16.count + text.utf16.count <= limits.textUTF16 else {
+            return finish(.failed(.boundExceeded))
         }
-        segments.append(text)
-        shownTranscript = segments.joined()
-        onPreview(segments.joined())
+        let result = VoiceAliasRewriter.result(text, snapshot: aliases)
+        guard result.text.utf16.count <= limits.textUTF16 else { return finish(.failed(.boundExceeded)) }
+        pending.append(.init(raw: text, aliases: result))
+        if result.hitCount > 0 { onAliasHit(result.hitCount) }
     }
 
     func stop(id token: UUID) {
         guard id == token, !stopped else { return }
         stopped = true
-        recordingTimer?.cancel(); recordingTimer = nil
-        tailTimer = timer(after: limits.tail, id: token) { session in session.tailExpired(id: token) }
+        silenceTimer?.cancel()
+        backstopTimer?.cancel()
+        tailTimer = timer(after: limits.tail, id: token) { $0.tailExpired(id: token) }
         if correct != nil {
-            correctionTimer = timer(after: limits.correctionWait, id: token) { session in
-                session.useRawFallback()
-                session.completeIfReady()
-            }
+            stopTimer = timer(after: limits.correctionWait, id: token) { $0.flush(id: token) }
         }
         onRequestFinalize(token)
     }
 
-    func finalized(transcript: String, id token: UUID) {
-        guard id == token, stopped, finalTranscript == nil else { return }
-        guard transcript.utf16.count <= limits.textUTF16 else { finish(.failed(.boundExceeded)); return }
-        finalTranscript = transcript
-        let aliased = applyAliases(transcript)
-        guard aliased.utf16.count <= limits.textUTF16 else { finish(.failed(.boundExceeded)); return }
-        aliasedTranscript = aliased
-        tailTimer?.cancel(); tailTimer = nil
-        launchWorker(aliased, id: token)
-        completeIfReady()
+    func finalized(id token: UUID) {
+        guard id == token, stopped, !recognitionEnded else { return }
+        recognitionEnded = true
+        tailTimer?.cancel()
+        if !volatile.isEmpty {
+            volatile = ""
+            if !pending.isEmpty { onPreview(pendingText) }
+        }
+        advance(id: token)
     }
 
     private func tailExpired(id token: UUID) {
-        guard id == token else { return }
-        guard let shown = shownTranscript, !shown.isEmpty else {
-            finish(.failed(.finalizationTimedOut))
-            return
+        guard !recognitionEnded else { return }
+        recognitionEnded = true
+        if !volatile.isEmpty {
+            enqueue(volatile)
+            volatile = ""
         }
-        useRawFallback()
-        finalized(transcript: shown, id: token)
+        guard id == token else { return }
+        if pending.isEmpty && committedCount == 0 { return finish(.failed(.finalizationTimedOut)) }
+        flush(id: token)
+    }
+
+    private func flush(id token: UUID) {
+        stopTimer?.cancel()
+        stopTimer = nil
+        worker?.cancel()
+        worker = nil
+        correctionTimer?.cancel()
+        advance(id: token)
     }
 
     func recognitionFailed(id token: UUID) {
-        guard id == token else { return }
+        guard id == token, !recognitionEnded else { return }
         finish(.failed(.recognitionFailed))
     }
 
@@ -122,65 +178,83 @@ final class VoiceSession {
         finish(.cancelled)
     }
 
-    private func launchWorker(_ transcript: String, id token: UUID) {
-        guard id == token, worker == nil, !transcript.isEmpty, !rawFallback, let correct else { return }
-        worker = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let text = try await correct(transcript)
-                try Task.checkCancellation()
-                guard self.id == token, !self.rawFallback else { return }
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      text.utf16.count <= self.limits.textUTF16 else {
-                    self.useRawFallback()
-                    self.completeIfReady()
-                    return
+    private func advance(id token: UUID) {
+        guard id == token, !delivering, worker == nil else { return }
+        while let segment = pending.first {
+            if let correct, !stopped || stopTimer != nil {
+                let context = previous
+                correctionTimer = timer(after: limits.correctionWait, id: token) { session in
+                    session.worker?.cancel()
+                    session.complete(nil, id: token)
                 }
-                self.corrected = text
-            } catch {
-                guard self.id == token, !Task.isCancelled else { return }
-                self.useRawFallback()
-                self.completeIfReady()
+                worker = Task { [weak self] in
+                    guard !Task.isCancelled else { return }
+                    let text = try? await correct(segment.aliases.text, context)
+                    guard !Task.isCancelled else { return }
+                    self?.complete(text, id: token)
+                }
                 return
             }
-            guard self.id == token else { return }
-            self.worker = nil
-            self.completeIfReady()
+            commit(nil)
+            guard id == token else { return }
         }
+        if recognitionEnded { finish(.completed(usedRawFallback: rawFallback)) }
     }
 
-    private func useRawFallback() {
-        rawFallback = true
-        worker?.cancel(); worker = nil
-        corrected = nil
+    private func complete(_ text: String?, id token: UUID) {
+        guard id == token, let segment = pending.first else { return }
+        worker = nil
+        correctionTimer?.cancel()
+        let valid = text.flatMap { result -> String? in
+            guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  result.utf16.count <= limits.textUTF16,
+                  !Self.echoesPrevious(result, previous: previous, current: segment.aliases.text) else { return nil }
+            return result
+        }
+        commit(valid)
+        advance(id: token)
     }
 
-    private func completeIfReady() {
-        guard stopped, let transcript = finalTranscript, let aliased = aliasedTranscript else { return }
-        if correct == nil || transcript.isEmpty || rawFallback {
-            finish(.completed(rawFinal: transcript, insertedFinal: aliased,
-                              usedRawFallback: correct != nil && rawFallback))
-        } else if let corrected {
-            finish(.completed(rawFinal: transcript, insertedFinal: corrected, usedRawFallback: false))
-        }
+    private static func echoesPrevious(_ result: String, previous: String?, current: String) -> Bool {
+        guard let previous else { return false }
+        func words(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber }.lowercased() }
+        let prefix = words(previous)
+        return !prefix.isEmpty && words(result).hasPrefix(prefix) && !words(current).hasPrefix(prefix)
+    }
+
+    private func commit(_ corrected: String?) {
+        let segment = pending.removeFirst()
+        if correct != nil && corrected == nil { rawFallback = true }
+        previous = segment.raw
+        committedCount += 1
+        delivering = true
+        onCommit(.init(segment: segment, text: corrected ?? segment.aliases.text, sequence: committedCount))
+        delivering = false
+        let preview = pendingText + volatile
+        if !preview.isEmpty { onPreview(preview) }
     }
 
     private func finish(_ outcome: Outcome) {
         guard id != nil else { return }
         id = nil
-        worker?.cancel(); worker = nil
-        recordingTimer?.cancel(); recordingTimer = nil
-        tailTimer?.cancel(); tailTimer = nil
-        correctionTimer?.cancel(); correctionTimer = nil
-        segments = []; corrected = nil; finalTranscript = nil; aliasedTranscript = nil
-        shownTranscript = nil
+        worker?.cancel()
+        worker = nil
+        silenceTimer?.cancel()
+        backstopTimer?.cancel()
+        backstopTimer = nil
+        tailTimer?.cancel()
+        correctionTimer?.cancel()
+        stopTimer?.cancel()
+        pending = []
+        previous = nil
+        volatile = ""
         onFinish(outcome)
     }
 
     private func timer(after delay: Duration, id token: UUID,
                        action: @escaping @MainActor (VoiceSession) -> Void) -> Task<Void, Never> {
-        Task { [weak self] in
-            do { try await Task.sleep(for: delay) } catch { return }
+        Task { [weak self, sleep] in
+            do { try await sleep(delay) } catch { return }
             guard let self, self.id == token, !Task.isCancelled else { return }
             action(self)
         }
