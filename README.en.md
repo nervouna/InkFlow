@@ -50,7 +50,7 @@ Open Settings from 打开设置 (Open Settings) in the input menu. Dictation det
 
 Your dictionary, custom phrases, settings and quality records stay in `~/Library/Application Support/InkFlow/` and are never uploaded.
 
-- **Quality records** help tune candidate ranking. By default they hold no typed text: candidate ranks, timings and hashes of the chosen words (made with a key that never leaves the Mac) are kept for 28 days, and text-free learning events for 90 days. Pause, clear, export or opt into text capture under 数据 (Data) in Settings. The export format is in [QUALITY-EXPORT.md](macOS/QUALITY-EXPORT.md).
+- **Quality records** help tune candidate ranking. By default they hold no typed text: candidate ranks, timings and hashes of the chosen words (made with a key that never leaves the Mac) are kept for 180 days, and text-free learning events for 90 days (up to 16,384 events). Pause, clear, export or opt into text capture under 数据 (Data) in Settings. Opt-in text stays on this Mac for up to 180 days and is deleted when you turn text capture off. The export format is in [QUALITY-EXPORT.md](macOS/QUALITY-EXPORT.md).
 - **Network**: update and dictionary checks go to GitHub; macOS may download speech assets the first time Chinese dictation is prepared; 反馈 (Feedback) in Settings opens a prefilled GitHub issue in your browser for you to submit or discard.
 - **AI services** are off by default. With 智能预测 (Smart Prediction) on, the current Pinyin and a little text around the cursor go to the service you configured; with 语音润色 (Dictation Polishing) on, the transcribed text does. API keys stay in the Keychain.
 

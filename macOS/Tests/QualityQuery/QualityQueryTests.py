@@ -159,7 +159,7 @@ def fake_hash(kind, value):
     return hashlib.sha256(f'{kind}:{value}'.encode()).hexdigest()[:32]
 
 
-def replay_fixture(path):
+def replay_fixture(path, starts=None):
     """Decisions for `replay-cases` and the trend buckets, apart from `fixture` so its counts stay put."""
     db = empty_db(path)
     insert(db, 'recording_runs', id='run', started_at=STAMP, status='closed', engine_version='1.17.0',
@@ -195,6 +195,8 @@ def replay_fixture(path):
             kind='chinese', started=STAMP, trigger='space', outcome='committed', regular=1, text=True,
             counts='written', **options):
         """`counts` is what the writer stores: its own scalar counts, nothing (before v4) or an explicit number."""
+        if starts:
+            started = starts.get(cid, started)
         committed_count, selected_count = counts, counts
         if counts == 'written':
             committed_count, selected_count = len(committed or chosen), len(chosen)
@@ -1075,6 +1077,35 @@ class QueryTests(unittest.TestCase):
         self.run_cli('replay-cases', '--output', str(out), *args, '--format', 'json', db=db)
         lines = out.read_text(encoding='utf-8').splitlines()
         return json.loads(lines[0]), [json.loads(line) for line in lines[1:]]
+
+    def test_formal_replay_uses_84_complete_local_days_across_dst(self):
+        db = Path(self.temp.name) / 'replay.sqlite3'
+        replay_fixture(db, dict(r1='2025-01-06T07:59:59.999Z', r2='2025-01-06T08:00:00.000Z',
+                                r5='2025-03-31T06:59:59.999Z', r6='2025-03-31T07:00:00.000Z'))
+        with local_timezone('America/Los_Angeles'):
+            header, cases = self.replay_cases('--formal', '--until', '2025-03-31', db=db)
+        self.assertEqual([case['composition_id'] for case in cases], ['r2', 'r5'])
+        self.assertEqual(header['window'], dict(days=84, since='2025-01-06T08:00:00.000Z',
+                                                until='2025-03-31T07:00:00.000Z', until_exclusive=True,
+                                                days_with_cases=2, first_case_day='2025-01-06',
+                                                last_case_day='2025-03-30'))
+
+    def test_formal_replay_requires_a_fixed_complete_window(self):
+        out = Path(self.temp.name) / 'cases.jsonl'
+        tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+        invalid = [(), ('--until', tomorrow), ('--until', '2025-03-31T12:00:00Z'),
+                   ('--until', '2025-03-31', '--since', '2025-01-06'), ('--until', '2025-03-31', '--days', '7')]
+        with utc():
+            for args in invalid:
+                with self.subTest(args=args):
+                    self.run_cli('replay-cases', '--formal', '--output', str(out), *args, success=False)
+                    self.assertFalse(out.exists())
+
+    def test_routine_trend_still_defaults_to_28_days(self):
+        with utc():
+            trend = self.result('trend', '--until', '2026-09-08')
+        self.assertEqual(trend['window']['days'], 28)
+        self.assertEqual(trend['window']['first_day'], '2026-08-11')
 
     def test_replay_cases_take_candidates_from_the_snapshot_or_the_first_page(self):
         db = Path(self.temp.name) / 'replay.sqlite3'

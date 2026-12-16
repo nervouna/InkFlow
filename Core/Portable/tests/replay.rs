@@ -197,7 +197,10 @@ fn refuses_old_or_unreadable_headers_and_other_files() {
     );
     assert!(!replay(&["engine", FIXTURE]).status.success());
     let old = scratch.write("old.jsonl", &lines("2020-01-01T00:00:00.000Z"));
-    assert!(String::from_utf8_lossy(&replay(&["list", &old]).stderr).contains("delete"));
+    let output = replay(&["list", &old]);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("delete"));
+    assert!(message.contains("28-day replay file limit"), "{message}");
 }
 
 fn provenance(case: &Value, text: &str) -> &'static str {

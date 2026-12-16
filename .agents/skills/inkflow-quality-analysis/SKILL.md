@@ -27,6 +27,22 @@ Use calendar date as the primary axis and app versions as annotations. The routi
 measurement fingerprint and never pools rates across fingerprints. Call it “统计口径” in user-facing reports.
 Read [interpretation](references/interpretation.md) before reporting rates or comparing configurations.
 
+## Ranking acceptance
+
+Freeze the model, including any distilled model, and thresholds before the independent assessment window.
+Keep training, teacher scoring and tuning outside it. Use the same time zone and exclusive local end date
+for both arms. This example assesses the 84 complete days through December 15, 2026.
+
+```sh
+query=.agents/skills/inkflow-quality-analysis/scripts/quality.py
+cases="$(mktemp -d)/cases.jsonl"
+python3 "$query" replay-cases --formal --until 2026-12-16 --output "$cases"
+```
+
+Choose a new file outside the repository. It contains typed text. Delete it after scoring. Report the window,
+days with cases and first and last case dates. A day without cases need not indicate missing history.
+Treat partial history as exploratory. For exploration, omit `--formal` and optionally set `--since` and `--until`.
+
 ## Other questions
 
 | Task | Command and evidence |
@@ -35,7 +51,7 @@ Read [interpretation](references/interpretation.md) before reporting rates or co
 | Investigate recurring alternatives to first-page Top1 | `ranking-issues`. Use `--min-count 1` for individual cases, then `inspect COMPOSITION_ID` with the returned IDs. Check compositions before calling a pair a ranking issue. |
 | Measure key intervals, last-edit waits or candidate visibility | `timing`. |
 | Check how quickly learning takes effect and how long it lasts | `learning --days 28`; check `pair_coverage` before trusting rates. |
-| Score an offline ranking change | `replay-cases --output FILE` writes typed text for the offline replay scorer: once the portable core is built, `cargo run --release --manifest-path Core/Portable/Cargo.toml --bin replay` prints its usage and reports fixed, broken and McNemar p on distinct pairs for the ship rule in AGENTS.md. Report `reverted_relabelled` and `reverted_excluded` beside it. |
+| Score the replay file | Once the portable core is built, `cargo run --release --manifest-path Core/Portable/Cargo.toml --bin replay` prints its usage and reports fixed, broken and McNemar p on distinct pairs for the ship rule in AGENTS.md. Report `reverted_relabelled` and `reverted_excluded` beside it. |
 | Analyze one or more devices' exports | Use repeatable `--input` with a file or a folder of weekly exports. Add `--exports-only` to analyze those files alone, and always on the exporting Mac when reading its own weekly folder: with the local database the overlap is refused (exit 2). See [cross-device analysis](../../../macOS/QUALITY-EXPORT.md#analyze-on-another-computer). |
 
 Use `--format json` for inspectable results. Missing evidence stays unknown. Disclose text-free coverage
