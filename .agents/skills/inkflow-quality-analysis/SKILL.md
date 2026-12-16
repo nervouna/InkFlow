@@ -18,9 +18,10 @@ python3 "$query" trend --days 7 --chart "$charts"/inkflow-quality-7d.svg --forma
 ```
 
 Present the SVG and daily, 7-day and 28-day Top1 and Top3 rates with the time scope, valid and unknown evidence,
-the shared known-rank denominator and version markers; report every rate with its 95% Wilson interval and a zero
-denominator as unavailable. Use the task's temporary
-directory for charts unless the user requests a durable artifact.
+the shared known-rank denominator and version markers. Show R-adj beside Top1 overall and by selection length,
+with its own observed-window denominator and the count of reverted first choices. Report each rate with its 95%
+Wilson interval and a zero denominator as unavailable. Use the task's temporary directory for charts unless the
+user requests a durable artifact.
 
 Use calendar date as the primary axis and app versions as annotations. The routine series uses the applicable
 measurement fingerprint and never pools rates across fingerprints. Call it “统计口径” in user-facing reports.
