@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only queries for InkFlow quality schema v4 (stdlib only)."""
 import argparse
+from collections import Counter, defaultdict
 from contextlib import closing
 import csv
 from copy import copy
@@ -105,17 +106,12 @@ DECISION_RATES = {
 }
 CODE_COMPOSITION = "(decisions>0 OR outcome IN ('cancelled','interrupted') OR code_commits>0)"
 REGULAR_COMPOSITION = "(outcome='committed' AND valid_decisions>0)"
-KSPC_COMPOSITION = f'({REGULAR_COMPOSITION} AND text_captured=1)'
 COMPOSITION_COUNTERS = {
     'code_compositions': CODE_COMPOSITION,
     'cancelled_compositions': f"{CODE_COMPOSITION} AND outcome='cancelled'",
     'edited_compositions': f'{CODE_COMPOSITION} AND preedit_edits>0',
     'regular_committed_compositions': REGULAR_COMPOSITION,
     'regular_decisions': f'CASE WHEN {REGULAR_COMPOSITION} THEN valid_decisions END',
-    'kspc_compositions': KSPC_COMPOSITION,
-    'kspc_keypresses': f'CASE WHEN {KSPC_COMPOSITION} THEN keypresses END',
-    'kspc_characters': f'CASE WHEN {KSPC_COMPOSITION} THEN committed_characters END',
-    'kspc_text_free_compositions': f'{REGULAR_COMPOSITION} AND text_captured=0',
     'candidate_commits': 'candidate_commits',
     'raw_return_commits': 'raw_return_commits',
     'commits_with_window': 'commits_with_window',
@@ -125,7 +121,6 @@ COMPOSITION_RATES = {
     'cancel_rate': (('cancelled_compositions',), ('code_compositions',), 'cancel'),
     'preedit_edit_rate': (('edited_compositions',), ('code_compositions',), 'preedit_edit'),
     'decisions_per_composition': (('regular_decisions',), ('regular_committed_compositions',), None),
-    'kspc': (('kspc_keypresses',), ('kspc_characters',), None),
     'raw_commit_rate': (('raw_return_commits',), ('candidate_commits', 'raw_return_commits'), 'raw_commit'),
     'revert_rate': (('reverted_commits',), ('commits_with_window',), 'revert'),
 }
@@ -227,12 +222,26 @@ def windows_cte(args):
     commit = ("c.source_id || ':' || " if combined else '') + "json_extract(w.value,'$.commitID')"
     select = ', '.join(f'CAST({commit} AS TEXT) AS commit_id' if column == 'commit_id'
                        else f"json_extract(w.value,'$.{key}') AS \"{column}\"" for column, key in WINDOW_KEYS.items())
-    return (f"windows AS MATERIALIZED (SELECT {select}, c.id AS carrier_id "
-            "FROM compositions c, json_each(c.operations_json,'$.postCommitWindows') w)")
+    required = ('elapsedMilliseconds', 'deletions', 'forwardDeletions', 'undo')
+    integer_fields = ' AND '.join(f"json_type(w.value,'$.{key}')='integer'" for key in required)
+    fields = ', '.join(f'"{key}"' for key in WINDOW_KEYS)
+    return f"""raw_windows AS (
+        SELECT {select}, c.id AS carrier, COALESCE({integer_fields},0) AS integers
+        FROM compositions c, json_each(c.operations_json,'$.postCommitWindows') w
+        WHERE w.type='object'
+    ), window_checks AS MATERIALIZED (
+        SELECT {fields}, CASE WHEN MIN(carrier)=MAX(carrier) THEN MIN(carrier) END AS carrier_id,
+          MIN(integers) AND COUNT(DISTINCT json_array({fields}))=1
+          AND {type_set('"end"', WINDOW_ENDS)} AND elapsed_ms BETWEEN 0 AND 10000
+          AND deletions>=0 AND forward_deletions>=0 AND undo>=0 AS observed
+        FROM raw_windows GROUP BY commit_id
+    ), windows AS MATERIALIZED (SELECT * FROM window_checks WHERE observed)"""
 
 
-def ctes(args):
+def ctes(args, whole=False):
     composition_filter, decision_filter, parameters = filters(args)
+    if whole:
+        decision_filter = '1'
     same_generation = ' AND '.join(
         f"json_extract(first_page_json,'$.{field}') = json_extract(snapshot_json,'$.{field}')"
         for field in SAME_GENERATION_FIELDS)
@@ -304,7 +313,10 @@ def ctes(args):
         WHERE c.run_id IN (SELECT run_id FROM selected_compositions) GROUP BY c.run_id
     ), composition_decisions AS (
         SELECT composition_id, COUNT(*) AS decisions, SUM(valid) AS valid_decisions,
-          MIN(text_captured) AS text_captured,
+          MIN(text_captured) AS text_captured, MAX(valid AND text_kind='chinese') AS han,
+          SUM(valid AND trigger='panel') AS panel_selections,
+          SUM(valid AND trigger IN ('space','digit')) AS keyboard_selections,
+          COUNT(DISTINCT ranking_fingerprint) AS rankings, COUNT(DISTINCT fingerprint) AS configs,
           CASE WHEN COUNT(DISTINCT text_kind)=1 THEN MIN(text_kind) ELSE 'mixed' END AS kind,
           CASE WHEN COUNT(DISTINCT measurement_fingerprint)=1 THEN MIN(measurement_fingerprint)
           ELSE 'unknown' END AS measurement_fingerprint
@@ -312,20 +324,21 @@ def ctes(args):
     ), composition_commits AS (
         SELECT composition_id, SUM(kind='candidate') AS candidate_commits, SUM(kind='raw_return') AS raw_return_commits,
           SUM(kind IN ('candidate','raw_return','ascii','forced_flush')) AS code_commits,
-          SUM(CASE WHEN kind='candidate' THEN length(text) END) AS committed_characters,
+          CASE WHEN COUNT(*)=1 THEN MIN(commits.id) END AS single_commit,
           SUM(kind='candidate' AND w.commit_id IS NOT NULL) AS commits_with_window,
           SUM(kind='candidate' AND w.commit_id IS NOT NULL AND {REVERTED}) AS reverted_commits
         FROM commits LEFT JOIN windows w ON w.commit_id=commits.id
         WHERE composition_id IN (SELECT id FROM selected_compositions) GROUP BY composition_id
     ), scored_compositions AS (
         SELECT c.id, c.started_at AS composition_started_at, c.outcome,
-          json_extract(c.operations_json,'$.keypresses') AS keypresses,
+          c.operations_json, c.outcome_reason, d.han, d.panel_selections, d.keyboard_selections,
+          d.rankings, d.configs, m.single_commit,
           json_extract(c.operations_json,'$.preeditEdits') AS preedit_edits,
           COALESCE(d.decisions,0) AS decisions, COALESCE(d.valid_decisions,0) AS valid_decisions, d.text_captured,
           COALESCE(d.kind,'unknown') AS kind,
           COALESCE(d.measurement_fingerprint, r.measurement_fingerprint, 'unknown') AS measurement_fingerprint,
           COALESCE(m.candidate_commits,0) AS candidate_commits, COALESCE(m.raw_return_commits,0) AS raw_return_commits,
-          COALESCE(m.code_commits,0) AS code_commits, COALESCE(m.committed_characters,0) AS committed_characters,
+          COALESCE(m.code_commits,0) AS code_commits,
           COALESCE(m.commits_with_window,0) AS commits_with_window, COALESCE(m.reverted_commits,0) AS reverted_commits
         FROM selected_compositions c LEFT JOIN composition_decisions d ON d.composition_id=c.id
         LEFT JOIN composition_commits m ON m.composition_id=c.id LEFT JOIN run_measurements r ON r.run_id=c.run_id
@@ -395,7 +408,154 @@ def measurement_status(row):
     return 'unavailable_across_measurement_fingerprints'
 
 
-def coverage(db, sql, parameters):
+KSPC_EXCLUSIONS = ('fingerprint', 'outcome', 'modality', 'commit_count', 'commit_kind', 'not_issued',
+                   'decision', 'no_han', 'unclassified', 'keypresses', 'characters')
+KEY_KINDS = ('typing', 'space', 'digit', 'navigation', 'editing', 'other')
+KSPC_COUNTS = ('input', 'compositions', 'keypresses', 'characters', 'text_free_compositions', 'zero_key_compositions',
+               'covered_compositions', 'covered_keypresses', 'covered_characters', 'window_missing', 'window_invalid',
+               'correction_keys', 'keyboard_selections', 'panel_selections', 'page_requests', 'page_turns',
+               'candidate_moves', 'preedit_edits', 'timing_compositions', 'timing_keypresses')
+
+
+def is_han(scalar):
+    code = ord(scalar)
+    return (0x3400 <= code <= 0x4dbf or 0x4e00 <= code <= 0x9fff or 0xf900 <= code <= 0xfaff
+            or 0x20000 <= code <= 0x2fa1f or 0x30000 <= code <= 0x323af)
+
+
+def kspc_exclusion(row, keys):
+    if row['measurement_fingerprint'] == 'unknown':
+        return 'fingerprint'
+    if row['outcome'] != 'committed':
+        return 'outcome'
+    if row['outcome_reason'] in ('ai_adopted', 'voice') or row['commit_kind'] == 'voice':
+        return 'modality'
+    if row['single_commit'] is None:
+        return 'commit_count'
+    if row['commit_kind'] != 'candidate':
+        return 'commit_kind'
+    if row['insertion_issued'] != 1:
+        return 'not_issued'
+    if not row['valid_decisions']:
+        return 'decision'
+    if row['text']:
+        if not any(map(is_han, row['text'])):
+            return 'no_han'
+    elif row['text_captured'] or not row['han']:
+        return 'unclassified'
+    if type(keys) is not int or keys < 0:
+        return 'keypresses'
+    if type(row['character_count']) is not int or row['character_count'] <= 0:
+        return 'characters'
+    return None
+
+
+def key_breakdown(timing, keys):
+    if not isinstance(timing, dict):
+        return None
+    if type(timing.get('version')) is not int or timing['version'] != 1:
+        return None
+    if type(timing.get('droppedKeyCount')) is not int or timing['droppedKeyCount'] != 0:
+        return None
+    samples = timing.get('keySamples')
+    if not isinstance(samples, list) or len(samples) != keys:
+        return None
+    counts = Counter()
+    for index, sample in enumerate(samples):
+        if not isinstance(sample, dict) or type(sample.get('sequence')) is not int:
+            return None
+        if sample['sequence'] != index or not isinstance(sample.get('kind'), str):
+            return None
+        kind = sample['kind']
+        if kind in ('page', 'candidate_move'):
+            kind = 'navigation'
+        elif kind in ('backspace', 'delete', 'caret'):
+            kind = 'editing'
+        elif kind not in ('typing', 'space', 'digit'):
+            kind = 'other'
+        counts[kind] += 1
+    return counts
+
+
+def add_kspc(counts, row):
+    counts['input'] += 1
+    ops = json.loads(row['operations_json'])
+    keys = ops.get('keypresses') if isinstance(ops, dict) else None
+    reason = kspc_exclusion(row, keys)
+    if reason:
+        counts['excluded_' + reason] += 1
+        return
+    characters = row['character_count']
+    counts['compositions'] += 1
+    counts['zero_key_compositions'] += keys == 0
+    counts['text_free_compositions'] += not row['text_captured']
+    counts['characters'] += characters
+    counts['keyboard_selections'] += row['keyboard_selections']
+    counts['panel_selections'] += row['panel_selections']
+    for name, field in OPERATIONS.items():
+        value = ops.get(field)
+        if type(value) is int and value >= 0:
+            counts[name] += value
+    kinds = key_breakdown(ops.get('timing'), keys)
+    if kinds is not None:
+        counts['timing_compositions'] += 1
+        counts['timing_keypresses'] += keys
+        counts.update(kinds)
+    if row['commit_id'] is None:
+        counts['window_missing'] += 1
+    elif not row['observed']:
+        counts['window_invalid'] += 1
+    else:
+        counts['covered_compositions'] += 1
+        counts['covered_keypresses'] += keys
+        counts['covered_characters'] += characters
+        counts['correction_keys'] += row['deletions'] + row['forward_deletions'] + row['undo']
+        counts[row['end']] += 1
+
+
+def kspc_counts(db, args):
+    sql, parameters = ctes(args, whole=True)
+    query = """SELECT s.*, date(composition_started_at,'localtime') AS day,
+        m.kind AS commit_kind, m.text, m.character_count, m.insertion_issued, w.*
+        FROM scored_compositions s LEFT JOIN commits m ON m.id=s.single_commit
+        LEFT JOIN window_checks w ON w.commit_id=s.single_commit"""
+    groups = defaultdict(Counter)
+    for row in db.execute(sql + query, parameters):
+        identity = row['measurement_fingerprint']
+        if (args.config and row['configs'] != 1) or (args.ranking_config and row['rankings'] != 1):
+            identity = 'unknown'
+            row = dict(row, measurement_fingerprint=identity)
+        add_kspc(groups[identity, row['day'], row['kind']], row)
+    return groups
+
+
+def kspc_metrics(counts, available):
+    def rate(numerator, denominator):
+        return numerator / counts[denominator] if available and counts[denominator] else None
+
+    result = {'kspc_' + key: counts[key] for key in KSPC_COUNTS}
+    result['kspc_definition_version'] = 2
+    result['kspc_exclusions'] = {name: counts['excluded_' + name] for name in KSPC_EXCLUSIONS}
+    result['kspc_windows_by_end'] = {end: counts[end] for end in WINDOW_ENDS}
+    result['kspc_key_kinds'] = {key: counts[key] for key in KEY_KINDS} if counts['timing_compositions'] else None
+    result['kspc_timing_coverage'] = rate(counts['timing_compositions'], 'compositions')
+    result['kspc'] = rate(counts['keypresses'], 'characters')
+    result['kspc_base_covered'] = rate(counts['covered_keypresses'], 'covered_characters')
+    result['kspc_correction'] = rate(counts['correction_keys'], 'covered_characters')
+    result['kspc_adjusted'] = rate(counts['covered_keypresses'] + counts['correction_keys'], 'covered_characters')
+    result['kspc_window_coverage'] = rate(counts['covered_compositions'], 'compositions')
+    result['kspc_character_coverage'] = rate(counts['covered_characters'], 'characters')
+    return result
+
+
+def kspc_cohorts(db, args):
+    cohorts = defaultdict(Counter)
+    for (identity, day, kind), counts in kspc_counts(db, args).items():
+        cohorts[identity].update(counts)
+    return cohorts
+
+
+def coverage(db, sql, parameters, cohorts):
     selected_commits = '(SELECT m.id FROM commits m WHERE m.composition_id IN (SELECT id FROM selected_compositions))'
     measurement = rows(db, sql + """SELECT COUNT(*) AS total,
         COUNT(DISTINCT CASE WHEN measurement_fingerprint!='unknown' THEN measurement_fingerprint END) AS known_distinct,
@@ -423,6 +583,11 @@ def coverage(db, sql, parameters):
     available = result['composition_rate_status'] == 'available_within_measurement_fingerprint'
     for name, (numerators, denominators, _) in COMPOSITION_RATES.items():
         result[name] = ratio(result, numerators, denominators) if available else None
+    pooled_keys = Counter()
+    for counts in cohorts.values():
+        pooled_keys.update(counts)
+    single = len(cohorts) == 1 and 'unknown' not in cohorts
+    result.update(kspc_metrics(pooled_keys, available and single and 'kind' not in parameters))
     return result
 
 
@@ -478,7 +643,8 @@ def summary(db, args):
     run_filter = ' WHERE source_id=:source' if getattr(args, 'source', None) else ''
     run_parameters = {'source': args.source} if run_filter else {}
     run_sql = ','.join(f"COALESCE(SUM(json_extract(stats_json,'$.{key}')),0) AS {key}" for key in run_counters)
-    totals = coverage(db, sql, parameters)
+    cohorts = kspc_cohorts(db, args)
+    totals = coverage(db, sql, parameters, cohorts)
     buckets = {length: dict.fromkeys(FIRST_CHOICE_COUNTERS, 0) for length in SELECTION_LENGTHS}
     grouped = rows(db, sql + f'''SELECT {SELECTION_LENGTH_SQL} AS selection_length, {first_choice_sql()}
         FROM observations WHERE selected_length>0 GROUP BY selection_length''', parameters)
@@ -488,6 +654,9 @@ def summary(db, args):
         first_choice_rates(bucket, totals['quality_rate_status'] == 'available_within_measurement_fingerprint')
     totals['by_selection_length'] = buckets
     return dict(coverage=totals,
+                kspc_cohorts=[dict(measurement_fingerprint=identity,
+                                   **kspc_metrics(counts, args.kind is None and identity != 'unknown'))
+                              for identity, counts in sorted(cohorts.items())],
                 learning_effectiveness=effectiveness(db, args),
                 identity_coverage=identity_coverage(db, sql, parameters, 'observations', 'filtered_decisions'),
                 groups=[rates(g) for g in groups], rank_counts=ranks,
@@ -628,6 +797,8 @@ def trend_metric(items, lengths=True, composition_rates=()):
             result[key] = sum(item.get(key, 0) for item in items)
         for name, (numerators, denominators, interval) in COMPOSITION_RATES.items():
             set_rate(result, name, interval, numerators, denominators, available and name in composition_rates)
+        keys = Counter(tally(items, '_kspc'))
+        result.update(kspc_metrics(keys, available and 'kspc' in composition_rates))
         result['by_selection_length'] = {}
         for length in SELECTION_LENGTHS:
             bucket = trend_metric([item.get('_lengths', {}).get(length, {}) for item in items], lengths=False)
@@ -710,6 +881,12 @@ def trend(db, args):
             attributed = day.setdefault('_attributed', {})
             attributed[row['measurement_fingerprint']] = (
                 attributed.get(row['measurement_fingerprint'], 0) + row['compositions'])
+    for (identity, local_day, kind), counts in kspc_counts(db, args).items():
+        if identity != measurement_identity:
+            continue
+        for series in ('overall', kind):
+            day = raw[series].setdefault(local_day, {})
+            day.setdefault('_kspc', Counter()).update(counts)
     days = [(first_day + timedelta(days=offset)).isoformat() for offset in range(args.days)]
     series = {}
     for name, values in raw.items():
@@ -717,6 +894,8 @@ def trend(db, args):
         reported = tuple(
             rate for rate in COMPOSITION_RATES if rate in KIND_FILTER_RATES or (
                 args.kind is None and (name == 'overall' or rate not in OVERALL_ONLY_RATES)))
+        if args.kind is None:
+            reported += ('kspc',)
         points = []
         for index, day in enumerate(days):
             points.append(dict(date=day, daily=trend_metric([raw_points[index]], composition_rates=reported),
@@ -969,7 +1148,8 @@ def ranking_issues(db, args):
     """, parameters)
     for issue in issues:
         issue['composition_ids'] = json.loads(issue['composition_ids'])
-    return dict(coverage=coverage(db, sql, parameters),
+    cohorts = kspc_cohorts(db, args)
+    return dict(coverage=coverage(db, sql, parameters, cohorts),
                 identity_coverage=identity_coverage(db, sql, parameters, 'observations', 'filtered_decisions'),
                 min_count=args.min_count, limit=args.limit,
                 evidence_ids_per_issue=5, issues=issues)

@@ -319,10 +319,7 @@ DAY_BEFORE = '2026-09-05T16:00:00.000Z'
 OLDER = '2026-08-20T16:00:00.000Z'
 
 
-def scorecard_fixture(path):
-    """The scorecard counters: one run of compositions under one statistical rule, a day of cancels before it, and
-    older ones under another rule or without any fingerprint. `test_scorecard_counters_by_hand` lists every
-    composition and what it adds."""
+def scorecard_store(path):
     db = empty_db(path)
     for run in ('run', 'old', 'quiet'):
         insert(db, 'recording_runs', id=run, started_at=STAMP, status='closed', engine_version='1.17.0',
@@ -332,6 +329,35 @@ def scorecard_fixture(path):
                applied_config_json='{}', build_metadata_json='{}', engine_version='1.17.0', metric_rule_version=1,
                ranking_fingerprint='ranking-A', settings_fingerprint='settings-A',
                measurement_fingerprint=measurement, build_identity='build-A')
+
+    return db
+
+
+def add_kspc(db, cid, keys=6, text='你好', *, start=STAMP, revision='rev1', reason=None, outcome='committed',
+             kind='candidate', issued=1, regular=1, triggers=('space',), free=False, content='chinese', **ops):
+    operations = dict(keypresses=keys, pageRequests=0, pageTurns=0, candidateMoves=0, preeditEdits=0)
+    operations.update(ops)
+    if keys is None:
+        del operations['keypresses']
+    insert(db, 'compositions', id=cid, run_id='run', started_at=start, ended_at=start, app_bundle_id=cid,
+           outcome=outcome, outcome_reason=reason, page_history_truncated=0, dropped_page_count=0,
+           operations_json=json.dumps(operations))
+    insert(db, 'commits', id=cid, composition_id=cid, issued_at=start, text='' if free else text,
+           kind=kind, insertion_issued=issued, character_count=len(text))
+    for index, trigger in enumerate(triggers):
+        page = dict(presentation='candidates_requested', textCaptured=not free)
+        insert(db, 'candidate_decisions', id=f'{cid}-{index}', composition_id=cid, config_revision_id=revision,
+               commit_id=cid, occurred_at=start, sequence=index, trigger=trigger, outcome='committed',
+               selected_text=None if free else text, text_kind=content, snapshot_json=json.dumps(page),
+               visited_pages_json='[]', page_history_truncated=0, dropped_page_count=0,
+               operations_json=json.dumps(OPS), regular_ranked_selection=regular, matches_custom_phrase=0)
+
+
+def scorecard_fixture(path):
+    """The scorecard counters: one run of compositions under one statistical rule, a day of cancels before it, and
+    older ones under another rule or without any fingerprint. `test_scorecard_counters_by_hand` lists every
+    composition and what it adds."""
+    db = scorecard_store(path)
 
     def pick(word, rank, kind='phrase', *, leader=None, text_kind='chinese', trigger='space', free=False,
              regular=1, outcome='committed', linked=True, **counts):
@@ -1338,6 +1364,128 @@ class QueryTests(unittest.TestCase):
                         for key in OVERALL_ONLY_FIELDS:
                             self.assertIsNone(metric[key], f'{label} {key}')
 
+    def test_kspc_issued_characters_and_observed_corrections(self):
+        db = Path(self.temp.name) / 'keys.sqlite3'
+        with contextlib.closing(scorecard_store(db)) as store:
+            add_kspc(store, 'A', start=DAY_BEFORE)
+            add_kspc(store, 'B', 7, '是', candidateMoves=3, pageTurns=1)
+            add_kspc(store, 'C', 8, preeditEdits=1)
+            add_kspc(store, 'D', 9, '我们去', triggers=('digit', 'space'))
+            add_kspc(store, 'E', 5, triggers=('panel',))
+            add_kspc(store, 'F')
+            add_kspc(store, 'G')
+            add_kspc(store, 'H')
+            add_kspc(store, 'I', free=True)
+            windows = [window(cid, 'next_code', 0) for cid in 'ABCDEI']
+            windows.append(window('F', 'timeout', 10000, deletions=2, leadingDeletions=2))
+            windows.append(window('G', 'deactivated', 200, forwardDeletions=1, undo=1, leadingUndo=1))
+            add_kspc(store, 'carrier', start=AFTER_UNTIL, revision='rev2', postCommitWindows=windows)
+            store.commit()
+        with utc():
+            result = self.result('summary', '--until', '2026-09-08', db=db)
+        expected = dict(definition_version=2, input=9, compositions=9, keypresses=59, characters=18,
+                        covered_compositions=8, covered_keypresses=53, covered_characters=16,
+                        correction_keys=4, window_missing=1, window_invalid=0, base_covered=53 / 16,
+                        correction=4 / 16, adjusted=57 / 16, window_coverage=8 / 9, character_coverage=16 / 18,
+                        page_requests=0, page_turns=1, candidate_moves=3, preedit_edits=1,
+                        keyboard_selections=9, panel_selections=1, text_free_compositions=1)
+        points = self.scorecard_trend(db=db)['series']['overall']
+        self.assertEqual(points[-2]['daily']['kspc'], 53 / 16)
+        for row in (result['coverage'], result['kspc_cohorts'][0], points[-1]['rolling_7d'], points[-1]['rolling_28d']):
+            self.assertEqual(row['kspc'], 59 / 18)
+            for key, value in expected.items():
+                self.assertEqual(row['kspc_' + key], value, key)
+            self.assertEqual(row['kspc_windows_by_end'], dict(next_code=6, timeout=1, client_changed=0, deactivated=1))
+        for cid, base, adjusted in [('A', 3, 3), ('B', 7, 7), ('C', 4, 4), ('D', 3, 3), ('E', 2.5, 2.5),
+                                    ('F', 3, 4), ('G', 3, 4), ('H', 3, None), ('I', 3, 3)]:
+            metric = self.result('summary', '--app', cid, db=db)['coverage']
+            self.assertEqual((metric['kspc'], metric['kspc_adjusted']), (base, adjusted), cid)
+        for cmd in [('summary', '--app', 'B'), ('trend', '--days', '1', '--until', '2026-09-07')]:
+            table = self.run_cli(*cmd, db=db)
+            csv_output = self.run_cli(*cmd, '--format', 'csv', db=db)
+            for key in ('kspc_adjusted', 'kspc_exclusions', 'kspc_window_coverage', 'kspc_panel_selections'):
+                self.assertIn('.' + key, table)
+                self.assertIn('.' + key, csv_output)
+
+    def test_kspc_exclusions_and_fingerprint_isolation(self):
+        db = Path(self.temp.name) / 'excluded.sqlite3'
+        with contextlib.closing(scorecard_store(db)) as store:
+            for text in ('hello', 'a😀', '123', '，', '😀', '䷀'):
+                add_kspc(store, text, text=text)
+            for outcome in ('cancelled', 'interrupted', 'unknown'):
+                add_kspc(store, outcome, outcome=outcome)
+            for kind in ('raw_return', 'forced_flush', 'mode_toggle', 'ascii', 'voice'):
+                add_kspc(store, kind, kind=kind)
+            add_kspc(store, 'ai', reason='ai_adopted')
+            add_kspc(store, 'not-issued', issued=0)
+            add_kspc(store, 'irregular', regular=0)
+            add_kspc(store, 'redacted', free=True, content='mixed')
+            add_kspc(store, 'two')
+            insert(store, 'commits', id='extra', composition_id='two', issued_at=STAMP, kind='candidate',
+                   insertion_issued=1, text='是', character_count=1)
+            for index, keys in enumerate([None, -1, 2.5, True, '5']):
+                add_kspc(store, f'keys-{index}', keys)
+            for index, count in enumerate([None, 0, 1.5]):
+                cid = f'count-{index}'
+                add_kspc(store, cid)
+                store.execute('UPDATE commits SET character_count=? WHERE id=?', (count, cid))
+            add_kspc(store, 'mixed', 0, '豈a', content='mixed')
+            add_kspc(store, 'old', 100, '旧', start=OLDER, revision='rev2')
+            add_kspc(store, 'ambiguous', start=OLDER, triggers=('space', 'digit'))
+            store.execute("UPDATE candidate_decisions SET config_revision_id='rev2' WHERE id='ambiguous-1'")
+            store.commit()
+        result = self.result('summary', db=db)
+        pooled = result['coverage']
+        self.assertIsNone(pooled['kspc'])
+        self.assertEqual(pooled['kspc_input'], pooled['kspc_compositions'] + sum(pooled['kspc_exclusions'].values()))
+        cohorts = {row['measurement_fingerprint']: row for row in result['kspc_cohorts']}
+        self.assertEqual(cohorts['measurement-B']['kspc'], 100)
+        self.assertIsNone(cohorts['unknown']['kspc'])
+        self.assertEqual(cohorts['unknown']['kspc_exclusions']['fingerprint'], 1)
+        a = cohorts['measurement-A']
+        self.assertEqual((a['kspc_zero_key_compositions'], a['kspc']), (1, 0))
+        self.assertEqual(a['kspc_exclusions'], dict(fingerprint=0, outcome=3, modality=2, commit_count=1,
+                         commit_kind=4, not_issued=1, decision=1, no_han=6, unclassified=1, keypresses=5, characters=3))
+        self.assertEqual(self.scorecard_trend(db=db)['series']['overall'][-1]['rolling_28d']['kspc'], 0)
+        exact = self.result('summary', '--config', 'fingerprint-rev1', db=db)
+        self.assertIsNone(exact['coverage']['kspc'])
+        self.assertEqual(exact['coverage']['kspc_exclusions']['fingerprint'], 1)
+        filtered = self.result('summary', '--kind', 'mixed', db=db)
+        self.assertIsNone(filtered['coverage']['kspc'])
+        self.assertIsNone(filtered['kspc_cohorts'][0]['kspc'])
+
+    def test_kspc_invalid_windows_and_incomplete_timing(self):
+        db = Path(self.temp.name) / 'windows.sqlite3'
+        with contextlib.closing(scorecard_store(db)) as store:
+            samples = [dict(sequence=i, kind=kind) for i, kind in
+                       enumerate(('typing', 'space', 'digit', 'page', 'backspace', 'shortcut'))]
+            timing = dict(version=1, droppedKeyCount=0, keySamples=samples)
+            add_kspc(store, 'good', timing=timing)
+            good = window('good', 'next_code', 300, undo=1, leadingUndo=1)
+            windows = [good, good]
+            for index, override in enumerate([dict(end='bad'), dict(elapsedMilliseconds=10001), dict(deletions=-1),
+                                              dict(undo=True), dict(forwardDeletions=0.5), dict(undo=None)]):
+                cid = str(index)
+                add_kspc(store, cid, timing=dict(timing, droppedKeyCount=1))
+                windows.append(dict(window(cid, 'timeout', 10), **override))
+            add_kspc(store, 'conflict', timing=dict(timing, keySamples=samples[:-1] + samples[:1]))
+            windows.extend([window('conflict', 'timeout', 10, undo=n) for n in (0, 1)])
+            add_kspc(store, 'carrier', timing=dict(timing, version=2), postCommitWindows=windows)
+            store.commit()
+        row = self.result('summary', db=db)['coverage']
+        self.assertEqual((row['valid'], row['candidate_commits'], row['commit_windows']), (9, 9, 1))
+        self.assertEqual((row['kspc_window_missing'], row['kspc_window_invalid'], row['kspc_correction_keys']),
+                         (1, 7, 1))
+        self.assertEqual((row['kspc_adjusted'], row['kspc_timing_coverage'], row['kspc_timing_keypresses']),
+                         (7 / 2, 1 / 9, 6))
+        self.assertEqual(row['kspc_key_kinds'], dict(typing=1, space=1, digit=1, navigation=1, editing=1, other=1))
+        for cid in ('carrier', 'conflict', 'absent'):
+            row = self.result('summary', '--app', cid, db=db)['coverage']
+            self.assertIsNone(row['kspc_base_covered'])
+            self.assertIsNone(row['kspc_correction'])
+            self.assertIsNone(row['kspc_adjusted'])
+            self.assertIsNone(row['kspc_key_kinds'])
+
     def test_scorecard_counters_by_hand(self):
         trend = self.scorecard_trend()
         self.assertEqual(trend['metric_scope'], dict(
@@ -1359,10 +1507,10 @@ class QueryTests(unittest.TestCase):
             self.assertEqual((overall[f'{name}_wilson_low'], overall[f'{name}_wilson_high']), wilson(*counts), name)
         self.assertEqual({key: overall[key] for key in COMPOSITION_COUNTER_FIELDS}, dict(
             code_compositions=19, cancelled_compositions=3, edited_compositions=2,
-            regular_committed_compositions=12, regular_decisions=14, kspc_compositions=11, kspc_keypresses=67,
-            kspc_characters=24, kspc_text_free_compositions=1, candidate_commits=15, raw_return_commits=2))
+            regular_committed_compositions=12, regular_decisions=14, kspc_compositions=9, kspc_keypresses=49,
+            kspc_characters=15, kspc_text_free_compositions=1, candidate_commits=15, raw_return_commits=2))
         self.assertEqual((overall['cancel_rate'], overall['preedit_edit_rate'], overall['decisions_per_composition'],
-                          overall['kspc'], overall['raw_commit_rate']), (3 / 19, 2 / 19, 14 / 12, 67 / 24, 2 / 17))
+                          overall['kspc'], overall['raw_commit_rate']), (3 / 19, 2 / 19, 14 / 12, 49 / 15, 2 / 17))
         for name, counts in [('cancel', (3, 19)), ('preedit_edit', (2, 19)), ('raw_commit', (2, 17))]:
             self.assertEqual((overall[f'{name}_wilson_low'], overall[f'{name}_wilson_high']), wilson(*counts), name)
         self.assertNotIn('kspc_wilson_low', overall)
@@ -1376,9 +1524,9 @@ class QueryTests(unittest.TestCase):
                           chinese['dictionary_leader_miss_rate']), (6 / 13, 1 / 5, 1.0, 1 / 5))
         self.assertEqual({key: chinese[key] for key in COMPOSITION_COUNTER_FIELDS}, dict(
             code_compositions=11, cancelled_compositions=1, edited_compositions=1,
-            regular_committed_compositions=10, regular_decisions=11, kspc_compositions=9, kspc_keypresses=53,
-            kspc_characters=16, kspc_text_free_compositions=1, candidate_commits=12, raw_return_commits=0))
-        self.assertEqual((chinese['decisions_per_composition'], chinese['kspc']), (11 / 10, 53 / 16))
+            regular_committed_compositions=10, regular_decisions=11, kspc_compositions=9, kspc_keypresses=49,
+            kspc_characters=15, kspc_text_free_compositions=1, candidate_commits=12, raw_return_commits=0))
+        self.assertEqual((chinese['decisions_per_composition'], chinese['kspc']), (11 / 10, 49 / 15))
         for key in OVERALL_ONLY_FIELDS:
             self.assertIsNone(chinese[key], key)
         unknown = trend['series']['unknown'][-1]['rolling_28d']
@@ -1388,13 +1536,13 @@ class QueryTests(unittest.TestCase):
                           unknown['decisions_per_composition']), (None, None, None, None))
         english = trend['series']['english'][-1]['rolling_28d']
         self.assertEqual((english['regular_decisions'], english['kspc'], english['decisions_per_composition']),
-                         (1, 6 / 5, 1.0))
+                         (1, None, 1.0))
         self.assertEqual((english['valid'], english['onekey_rate'], english['learned_leader'],
                           english['learned_leader_miss_rate'], english['learned_miss_share']),
                          (2, 1.0, 1, 0.0, None))
         mixed = trend['series']['mixed'][-1]['rolling_28d']
         self.assertEqual((mixed['regular_decisions'], mixed['kspc'], mixed['decisions_per_composition']),
-                         (2, 8 / 3, 2.0))
+                         (2, None, 2.0))
         buckets = overall['by_selection_length']
         fields = ('valid', 'onekey_selected', 'misses', 'learned_misses', 'misses_with_provenance', 'learned_leader',
                   'learned_leader_missed', 'dictionary_leader', 'dictionary_leader_missed')
@@ -1460,9 +1608,9 @@ class QueryTests(unittest.TestCase):
         free = self.scorecard_trend('--app', 'app.free')['series']['overall'][-1]['rolling_28d']
         self.assertEqual({key: free[key] for key in COMPOSITION_COUNTER_FIELDS}, dict(
             code_compositions=1, cancelled_compositions=0, edited_compositions=0, regular_committed_compositions=1,
-            regular_decisions=1, kspc_compositions=0, kspc_keypresses=0, kspc_characters=0,
+            regular_decisions=1, kspc_compositions=1, kspc_keypresses=5, kspc_characters=2,
             kspc_text_free_compositions=1, candidate_commits=1, raw_return_commits=0))
-        self.assertIsNone(free['kspc'])
+        self.assertEqual(free['kspc'], 5 / 2)
         self.assertEqual((free['cancel_rate'], free['preedit_edit_rate'], free['raw_commit_rate'],
                           free['decisions_per_composition']), (0.0, 0.0, 0.0, 1.0))
         self.assertEqual((free['cancel_wilson_low'], free['cancel_wilson_high']), self.quality.wilson(0, 1))
@@ -1480,12 +1628,12 @@ class QueryTests(unittest.TestCase):
         self.assertEqual((coverage['compositions'], coverage['decisions'], coverage['valid']), (21, 16, 15))
         self.assertEqual({key: coverage[key] for key in COMPOSITION_COUNTER_FIELDS}, dict(
             code_compositions=19, cancelled_compositions=3, edited_compositions=2,
-            regular_committed_compositions=12, regular_decisions=14, kspc_compositions=11, kspc_keypresses=67,
-            kspc_characters=24, kspc_text_free_compositions=1, candidate_commits=15, raw_return_commits=2))
+            regular_committed_compositions=12, regular_decisions=14, kspc_compositions=9, kspc_keypresses=49,
+            kspc_characters=15, kspc_text_free_compositions=1, candidate_commits=15, raw_return_commits=2))
         self.assertEqual(coverage['unknown_fingerprint_compositions'], 0)
         self.assertEqual(coverage['composition_rate_status'], 'available_within_measurement_fingerprint')
         self.assertEqual((coverage['cancel_rate'], coverage['preedit_edit_rate'], coverage['decisions_per_composition'],
-                          coverage['kspc'], coverage['raw_commit_rate']), (3 / 19, 2 / 19, 14 / 12, 67 / 24, 2 / 17))
+                          coverage['kspc'], coverage['raw_commit_rate']), (3 / 19, 2 / 19, 14 / 12, 49 / 15, 2 / 17))
         self.assertEqual({key: coverage[key] for key in DECISION_FIELDS[:8]}, dict(
             onekey_selected=8, misses=5, learned_misses=1, misses_with_provenance=5, learned_leader=2,
             learned_leader_missed=1, dictionary_leader=10, dictionary_leader_missed=2))

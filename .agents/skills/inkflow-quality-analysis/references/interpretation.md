@@ -33,7 +33,41 @@ entire pooled cohort has exactly one known measurement fingerprint. `quality_rat
 
 No presentation value proves visual exposure; issued insertion is not document readback.
 
-An arrow across a page counts as a page turn and a move; never sum them.
+### Keystrokes per committed character
+
+For IME Battlegrounds, cite KSPC alongside top-1 and top-3 as a measure of effort. Scoring weights are unchanged.
+Compare only the same `kspc_definition_version` and measurement fingerprint. Version 2 reports each fingerprint
+in `summary.kspc_cohorts`. Pooled rates require a single known fingerprint. Trend uses its latest compatible
+fingerprint and lists other compositions in `metric_scope`. A decision `--kind` filter suppresses all KSPC rates.
+
+Each composition contributes once. `kspc_input` equals `kspc_compositions` plus the counts in `kspc_exclusions`.
+The first applicable exclusion wins, in this order.
+
+1. Unknown or conflicting measurement attribution across **all** decisions, including ambiguous exact config filters.
+2. Any outcome except committed, then voice or AI adoption.
+3. Zero or multiple commits, then any non-candidate kind (including raw Return, ASCII, forced flush and mode
+   toggle), then insertion not issued.
+4. No valid regular Space, digit or panel decision linked to the commit. Partial selections can share a final commit.
+5. Output without Han, including English, symbols, numbers and emoji. Mixed output with Han qualifies. For redacted
+   text require a valid linked Chinese decision. A mixed label alone is unclassified.
+6. Missing, negative or noninteger keypresses, then missing, nonpositive or noninteger character count.
+
+`kspc` divides total composition keypresses by total issued Unicode scalars (`character_count`), even for
+subsequently reverted commits. Zero-key and text-free compositions have separate counts. Keys already include
+selection and editing. Page requests, turns, moves, preedit edits and keyboard or panel selections are independent
+diagnostics. A cross-page arrow counts as both a move and a turn. Panel actions add no key.
+
+`kspc_key_kinds` partitions `kspc_timing_keypresses` only for complete version 1 timing with zero drops and
+one sequential sample per key. Navigation covers paging and candidate moves. Editing covers Backspace, Delete and
+caret movement. Space and digit samples alone do not prove selection. Check `kspc_timing_coverage` before comparing.
+
+`kspc_base_covered` uses only commits with observed windows. On those same characters, `kspc_correction` counts
+Backspace, Forward Delete and Cmd+Z once per action, and `kspc_adjusted` includes both costs. Zero denominators
+give null. `kspc_window_coverage` and `kspc_character_coverage` give the observed shares of commits and characters.
+A zero-action window counts. Missing and invalid windows remain unknown. Identical copies count once. Conflicts,
+unknown end reasons, elapsed times outside 0–10000 ms and missing or invalid integer correction counts invalidate
+the window. Coverage measures observation, even when the window ends early. Deletes can be unrelated, so adjusted
+KSPC estimates observed editing burden and cannot establish a mistake or retained text.
 
 ### Deletions and post-commit windows
 

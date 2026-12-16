@@ -225,14 +225,15 @@ struct QualityCaptureTests {
         let isolated = IsolatedSettings()
         defer { isolated.cleanup() }
         let settings = isolated.settings
-        func submitted(_ body: () -> Void) async -> [(commit: String?, windows: [QualityPostCommitWindow])] {
+        func submitted(_ body: () -> Void) async
+            -> [(commit: String?, windows: [QualityPostCommitWindow], keys: Int)] {
             await store.flush()
             let before = db.rows("SELECT id FROM compositions").count
             body()
             await store.flush()
             return db.rows("SELECT * FROM compositions ORDER BY rowid").dropFirst(before).map { row in
                 (db.rows("SELECT id FROM commits WHERE composition_id = '\(row["id"]!)'").first?["id"],
-                 db.ops(row).postCommitWindows ?? [])
+                 db.ops(row).postCommitWindows ?? [], db.ops(row).keypresses)
             }
         }
         func shape(_ window: QualityPostCommitWindow?) -> QualityPostCommitWindow? {
@@ -267,6 +268,7 @@ struct QualityCaptureTests {
             check(rows.count == 2 && rows[0].windows.isEmpty && rows[1].windows.count == 1, "\(rows)")
             check(shape(rows[1].windows.first) == QualityPostCommitWindow(commitID: rows[0].commit!, end: .nextCode,
                 deletions: 2, leadingDeletions: 2), "\(rows[1].windows)")
+            check(rows[1].keys == 2, "Only the next letter and selection count toward its composition")
         }
         do {
             let client = RecordingClient(document: "")
@@ -278,6 +280,7 @@ struct QualityCaptureTests {
             }
             check(shape(rows[1].windows.first) == QualityPostCommitWindow(commitID: rows[0].commit!, end: .nextCode,
                 undo: 1, leadingUndo: 1), "\(rows)")
+            check(rows[1].keys == 2, "Only the next letter and selection count toward its composition")
             let both = await submitted {
                 commitNihao(control, client)
                 check(!control.handle(forwardDelete, client: client))
@@ -287,6 +290,7 @@ struct QualityCaptureTests {
             }
             check(shape(both[1].windows.last) == QualityPostCommitWindow(commitID: both[0].commit!, end: .nextCode,
                 forwardDeletions: 1, undo: 1, paste: 1, leadingForwardDeletions: 1), "\(both)")
+            check(both[1].keys == 2, "Only the next letter and selection count toward its composition")
         }
         do {
             let client = RecordingClient(document: "")
