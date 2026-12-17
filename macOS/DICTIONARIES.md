@@ -2,9 +2,7 @@
 
 ## Dictionary composition
 
-InkFlow combines the following sources into one always-on Chinese dictionary. The
-Settings window intentionally shows only whether that dictionary is ready, its entry
-count and update actions; provenance and generation details live here.
+InkFlow combines these sources into one always-on Chinese dictionary. The [Settings pane](#settings) shows its status.
 
 | Source | Included material | Upstream or local source |
 | --- | --- | --- |
