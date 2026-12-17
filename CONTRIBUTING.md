@@ -10,18 +10,10 @@ Security problems go through [SECURITY.md](SECURITY.md), not issues.
 
 ## Building and checks
 
-[AGENTS.md](AGENTS.md) holds the project's rules and the commands for building and testing. Before you open a pull request, run:
-
-```bash
-bash scripts/check.sh
-```
-
-and the tests AGENTS.md lists for the part you changed. CI runs the same checks.
-
-Changes to ranking need evidence from paired replay, as AGENTS.md describes; a change that only looks better on a few examples will not be merged.
+Before opening a pull request, run the [checks and tests for the parts you changed](AGENTS.md#code).
+For ranking changes, include [paired replay evidence](AGENTS.md#workspace-instructions).
 
 ## Pull requests
 
 - Commit messages follow lowercase [Conventional Commits](https://www.conventionalcommits.org/): `fix(dictionary): …`, `docs: …`.
-- The PR body must reference an issue with `Fixes #N` or `Refs #N`; CI checks this.
 - Keep a pull request to one change.
