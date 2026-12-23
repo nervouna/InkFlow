@@ -723,6 +723,7 @@ class QueryTests(unittest.TestCase):
         merged = self.result('summary', '--input', str(a), '--input', str(a), '--input', str(overlap))
         self.assertEqual(merged['coverage'], local['coverage'])
         self.assertEqual(merged['recording_runs'], local['recording_runs'])
+        self.assertEqual(merged['recording_window'], local['recording_window'])
         self.assertEqual(merged['learning_effectiveness'], local['learning_effectiveness'])
         self.assertEqual(len(merged['sources']), 1)
         external = json.loads(self.run_cli('summary', '--exports-only', '--input', str(a), '--format', 'json'))
@@ -737,6 +738,8 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(union['by_source'][document['source_id']]['coverage'], external['coverage'])
         isolated = self.result('summary', '--input', str(b), '--source', document['source_id'])
         self.assertEqual(isolated['coverage'], external['coverage'])
+        self.assertEqual(isolated['recording_window'], external['recording_window'])
+        self.assertEqual(union['by_source'][document['source_id']]['recording_window'], external['recording_window'])
         inspected = self.result('inspect', document['source_id'] + ':a', '--input', str(b))
         self.assertEqual(inspected['composition']['source_id'], document['source_id'])
         current = self.db.read_bytes()
@@ -2021,6 +2024,64 @@ class QueryTests(unittest.TestCase):
         both_summary = self.result('summary', *window, *both, db=db)['coverage']
         self.assertEqual((both_summary['commits_with_window'], both_summary['reverted_commits'],
                           both_summary['revert_rate']), (44, 20, 20 / 44))
+
+    def test_recording_window_run_gap_and_cumulative_counters(self):
+        path = Path(self.temp.name) / 'runs.sqlite3'
+        with contextlib.closing(empty_db(path)) as db:
+            for start, end, drops in [(5, 6, 10), (6, 7, 1), (8, 9, 2), (9, 10, 20)]:
+                insert(db, 'recording_runs', id=str(start), started_at=f'2026-09-{start:02}T16:00:00.000Z',
+                       ended_at=f'2026-09-{end:02}T16:00:00.000Z', status='closed', error_code=5,
+                       engine_version='1', build_metadata_json='{}', metric_rule_version=1,
+                       stats_json=json.dumps(dict(droppedBusy=drops, errors=1)))
+            db.commit()
+        with utc8():
+            args = ('--since', '2026-09-07', '--until', '2026-09-10')
+            summary = self.result('summary', *args, '--app', 'absent', db=path)
+            trend = self.result('trend', '--days', '3', '--until', '2026-09-10', db=path)
+            gap = self.result('summary', '--since', '2026-09-08', '--until', '2026-09-09', db=path)
+            partial = self.result('summary', '--since', '2026-09-07T00:00:00.000001+08:00',
+                                  '--until', '2026-09-09T23:59:59.999999+08:00', db=path)
+            since = self.result('summary', '--since', '2026-09-07', db=path)
+            until = self.result('summary', '--until', '2026-09-10', db=path)
+        window = summary['recording_window']
+        self.assertEqual(trend['recording_window'], window)
+        self.assertEqual(window['days_with_run'], ['2026-09-07', '2026-09-09'])
+        self.assertEqual(window['days_without_run'], ['2026-09-08'])
+        self.assertEqual(window['days_unknown'], [])
+        self.assertEqual([run['counters']['droppedBusy'] for run in window['runs']], [1, 2])
+        self.assertEqual([run['error_code'] for run in window['runs']], [5, 5])
+        self.assertEqual(window['contained_totals']['droppedBusy'], 3)
+        self.assertEqual(window['contained_totals']['errors'], 2)
+        self.assertEqual(summary['recording_runs']['totals']['droppedBusy'], 33)
+        self.assertEqual(gap['recording_window']['runs'], [])
+        self.assertEqual(gap['recording_window']['days_without_run'], ['2026-09-08'])
+        self.assertEqual(partial['recording_window']['contained_totals']['errors'], 0)
+        self.assertEqual(partial['recording_window']['boundary_totals']['errors'], 2)
+        self.assertEqual(partial['recording_window']['days_with_run'], window['days_with_run'])
+        for result, drops in [(since, 23), (until, 13)]:
+            self.assertEqual(result['recording_window']['contained_totals']['droppedBusy'], drops)
+            self.assertIsNone(result['recording_window']['days_without_run'])
+
+    def test_open_run_coverage_stops_at_last_evidence(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE recording_runs SET status='running'")
+            db.execute("UPDATE compositions SET ended_at='2026-09-07T16:00:00.000Z' WHERE id='a'")
+            db.execute("UPDATE effectiveness_events SET occurred_at='2026-09-08T16:00:00.000Z'")
+            db.commit()
+        with utc8():
+            args = ('--until', '2026-09-11', '--kind', 'number')
+            window = self.result('summary', '--since', '2026-09-06', *args)['recording_window']
+            stale = self.result('summary', '--since', '2026-09-10', *args)['recording_window']
+            self.assertEqual(self.result('trend', '--days', '5', *args)['recording_window'], window)
+        self.assertEqual(window['days_without_run'], ['2026-09-06'])
+        self.assertEqual(window['days_with_run'], ['2026-09-07', '2026-09-08', '2026-09-09'])
+        self.assertEqual(window['days_unknown'], ['2026-09-10'])
+        self.assertEqual(window['contained_totals']['droppedQueue'], 0)
+        self.assertEqual(window['open_totals']['droppedQueue'], 3)
+        self.assertEqual(stale['runs'], [])
+        self.assertEqual(stale['unconfirmed_open_runs'], 1)
+        self.assertEqual(stale['days_unknown'], ['2026-09-10'])
+        self.assertEqual(stale['days_without_run'], [])
 
     def test_summary_exact_denominators_and_ranks(self):
         result = self.result()
