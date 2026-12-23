@@ -2063,10 +2063,11 @@ class QueryTests(unittest.TestCase):
             self.assertIsNone(result['recording_window']['days_without_run'])
 
     def test_open_run_coverage_stops_at_last_evidence(self):
-        with sqlite3.connect(self.db) as db:
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
             db.execute("UPDATE recording_runs SET status='running'")
             db.execute("UPDATE compositions SET ended_at='2026-09-07T16:00:00.000Z' WHERE id='a'")
             db.execute("UPDATE effectiveness_events SET occurred_at='2026-09-08T16:00:00.000Z'")
+            db.commit()
         with utc8():
             args = ('--until', '2026-09-11', '--kind', 'number')
             window = self.result('summary', '--since', '2026-09-06', *args)['recording_window']
