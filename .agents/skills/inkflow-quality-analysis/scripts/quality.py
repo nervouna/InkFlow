@@ -632,17 +632,86 @@ def first_choice_sql():
     return ', '.join(f'COALESCE(SUM({condition}),0) AS {key}' for key, condition in FIRST_CHOICE_COUNTERS.items())
 
 
+RUN_COUNTERS = ('submitted', 'written', 'droppedQueue', 'droppedOversized', 'droppedDisabled',
+                'droppedBusy', 'droppedInvalid', 'errors', 'truncatedEnvelopes')
+
+
+def local_days(start, end):
+    first = start.astimezone().date()
+    last = (end - timedelta(microseconds=1)).astimezone().date()
+    return {(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)}
+
+
+def recording_window(db, args):
+    def instant(value):
+        return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+    since = instant(args.since) if args.since else None
+    until = instant(args.until) if args.until else None
+    source = ' WHERE source_id=:source' if args.source else ''
+    parameters = dict(source=args.source)
+    records = rows(db, f"""SELECT id, started_at, ended_at, status, error_code, stats_json
+        FROM recording_runs{source} ORDER BY started_at, id""", parameters)
+    last_seen = {}
+    if any(run['ended_at'] is None for run in records):
+        last_seen = dict(db.execute(f"""SELECT run_id, MAX(observed) FROM (
+            SELECT run_id, MAX(ended_at) AS observed FROM compositions{source} GROUP BY run_id
+            UNION ALL
+            SELECT run_id, MAX(occurred_at) FROM effectiveness_events{source} GROUP BY run_id
+        ) GROUP BY run_id""", parameters))
+    counters = (*RUN_COUNTERS, 'droppedIdentity')
+    totals = {name: Counter(dict.fromkeys(('runs', *counters), 0)) for name in ('contained', 'boundary', 'open')}
+    runs = []
+    unconfirmed = 0
+    covered = set()
+    possible = set()
+    for run in records:
+        start = instant(run['started_at'])
+        if until and start >= until:
+            continue
+        run_id = run.pop('id')
+        if run['ended_at'] is None:
+            if since and until:
+                possible.update(local_days(max(start, since), until))
+            observed = last_seen.get(run_id, run['started_at'])
+            end = max(start, instant(observed)) + timedelta(microseconds=1)
+            if since and end <= since:
+                unconfirmed += 1
+                continue
+            scope = 'open'
+        else:
+            end = instant(run['ended_at'])
+            if end <= start or (since and end <= since):
+                continue
+            crosses = (since and start < since) or (until and end > until)
+            scope = 'boundary' if crosses else 'contained'
+        if since and until:
+            covered.update(local_days(max(start, since), min(end, until)))
+        stats = json.loads(run.pop('stats_json'))
+        counts = {key: stats.get(key, 0) for key in counters}
+        if any(type(count) is not int or count < 0 for count in counts.values()):
+            raise QueryError('Invalid recording run counter.')
+        totals[scope].update(counts)
+        totals[scope]['runs'] += 1
+        runs.append(dict(**run, scope=scope, counters=counts))
+    result = dict(runs=runs, contained_totals=totals['contained'], boundary_totals=totals['boundary'],
+                  open_totals=totals['open'], unconfirmed_open_runs=unconfirmed,
+                  days_with_run=None, days_without_run=None, days_unknown=None)
+    if since and until:
+        result.update(days_with_run=sorted(covered), days_unknown=sorted(possible - covered),
+                      days_without_run=sorted(local_days(since, until) - covered - possible))
+    return result
+
+
 def summary(db, args):
     sql, parameters = ctes(args)
     group = ','.join(GROUP)
     groups = rows(db, sql + f'SELECT {group}, {aggregate_sql()} FROM observations GROUP BY {group} ORDER BY {group}', parameters)
     ranks = rows(db, sql + f'''SELECT {group},display_rank,COUNT(*) AS count FROM observations
         WHERE valid AND display_rank IS NOT NULL GROUP BY {group},display_rank ORDER BY {group},display_rank''', parameters)
-    run_counters = ('submitted', 'written', 'droppedQueue', 'droppedOversized', 'droppedDisabled',
-                    'droppedBusy', 'droppedInvalid', 'errors', 'truncatedEnvelopes')
     run_filter = ' WHERE source_id=:source' if getattr(args, 'source', None) else ''
     run_parameters = {'source': args.source} if run_filter else {}
-    run_sql = ','.join(f"COALESCE(SUM(json_extract(stats_json,'$.{key}')),0) AS {key}" for key in run_counters)
+    run_sql = ','.join(f"COALESCE(SUM(json_extract(stats_json,'$.{key}')),0) AS {key}" for key in RUN_COUNTERS)
     cohorts = kspc_cohorts(db, args)
     totals = coverage(db, sql, parameters, cohorts)
     buckets = {length: dict.fromkeys(FIRST_CHOICE_COUNTERS, 0) for length in SELECTION_LENGTHS}
@@ -660,6 +729,7 @@ def summary(db, args):
                 learning_effectiveness=effectiveness(db, args),
                 identity_coverage=identity_coverage(db, sql, parameters, 'observations', 'filtered_decisions'),
                 groups=[rates(g) for g in groups], rank_counts=ranks,
+                recording_window=recording_window(db, args),
                 recording_runs=dict(scope='whole_db_lifetime_unfiltered',
                     totals=rows(db, 'SELECT COUNT(*) AS runs,' + run_sql + ' FROM recording_runs' + run_filter, run_parameters)[0],
                     statuses=rows(db, 'SELECT status,error_code,COUNT(*) AS runs FROM recording_runs' + run_filter + ' GROUP BY status,error_code', run_parameters)))
@@ -913,6 +983,7 @@ def trend(db, args):
             marker['first_seen'].replace('Z', '+00:00')).astimezone().date().isoformat()
     return dict(window=dict(days=args.days, first_day=days[0], last_day=days[-1],
                             since=args.since, until=args.until, until_exclusive=True),
+                recording_window=recording_window(db, args),
                 attribution='version_markers_only_not_statistical_partitions',
                 metric_scope=dict(rule_fingerprint=measurement_identity,
                     policy='latest_compatible_metric_rules', included_decisions=included_decisions,

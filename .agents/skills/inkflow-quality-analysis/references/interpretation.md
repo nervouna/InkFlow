@@ -109,4 +109,18 @@ mark a decision reverted; ambiguous edits and interruptions remain explicit.
 The event path only submits bounded in-memory envelopes.
 An abrupt exit loses the asynchronous tail, and drops cannot be attributed to filters.
 
-Recorder counters cover every run in the DB and ignore filters; they are coverage context, not a drop denominator.
+`summary.recording_runs` retains the lifetime totals for the selected source. Both `summary` and `trend` report
+`recording_window` for the inclusive start and exclusive end. Recorder statistics respect `--source` and ignore
+app, configuration and kind filters. For multiple sources, read `by_source` to see each device's gaps.
+
+`runs` lists overlapping runs with their cumulative counters. Only `contained_totals` belong entirely to the
+window. `boundary_totals` include the whole of each run crossing a bound. `open_totals` are snapshots of runs
+without an end. Neither can be prorated. Identity drops overlap other drop counters. Errors count operations
+and can affect multiple records.
+
+With both bounds, `days_with_run` lists local dates touched by any run, even with no typing. An open run
+establishes coverage through its start or its latest retained composition end or effectiveness event, whichever
+is later. Open rows last seen before the window count only in `unconfirmed_open_runs`. Later days with no
+confirmed run are `days_unknown` when an open run could extend into them. `days_without_run` lists the
+remaining dates with no retained run evidence. Retention and abrupt exits can hide activity. All three date
+lists are null when either bound is absent.
