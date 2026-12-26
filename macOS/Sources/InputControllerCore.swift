@@ -11,6 +11,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     }()
     private var modeModifierArmed: ShortcutBinding?
     private var selectionKeyCount: Int?
+    private var deletingSyllables = false
 
     nonisolated override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask(arrayLiteral: .keyDown, .keyUp, .flagsChanged).rawValue)
@@ -77,6 +78,25 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             toggleInputOption(.englishPunctuation, enabledStatus: .englishPunctuation,
                               disabledStatus: .chinesePunctuation, client: client)
         default: return false
+        }
+        return true
+    }
+
+    private func deleteSyllable(_ event: NSEvent, client sender: IMKTextInput?, capturedAt: TimeInterval) -> Bool {
+        guard let sender, sender as AnyObject === client() as AnyObject? else { return false }
+        guard ownsMarkedText else { return deletingSyllables }
+        if !event.isARepeat { deletingSyllables = true }
+        guard deletingSyllables, !secureInput(), let engine, engine.available else { return true }
+        let state = engine.snapshot()
+        guard state.cursor > 0, !state.candidates.isEmpty,
+              state.preedit == deliveredPreedit else { return true }
+        let mark = sender.markedRange()
+        guard mark.length == state.preedit.utf16.count, mark.location >= 0, mark.location < Int.max - mark.length,
+              !secureInput(), sender.selectedRange() == NSRange(location: mark.location + state.cursor, length: 0),
+              !secureInput(), deletingSyllables, ownsMarkedText, self.engine === engine,
+              engine.snapshot() == state else { return true }
+        if engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt) {
+            refresh(sender)
         }
         return true
     }
@@ -179,6 +199,10 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
                                                 reason: reason, delivery: delivery)
                 return handled
             }
+            if deletingSyllables, let event = callbackEvent,
+               (event.type == .keyUp && event.keyCode == kVK_Delete) || (event.type == .keyDown && !event.isARepeat) {
+                deletingSyllables = false
+            }
             if let event = callbackEvent, event.type == .flagsChanged {
                 VoiceDiagnostics.modifierArrival(keyCode: event.keyCode, flags: event.modifierFlags.rawValue)
             }
@@ -217,6 +241,14 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             if let callbackEvent, handleControlShortcut(callbackEvent, client: callbackClient as? IMKTextInput, capturedAt: entered) {
                 return finishFirstKey(true, .controlShortcut)
             }
+            if let event = callbackEvent, event.type == .keyDown, event.keyCode == kVK_Delete {
+                let flags = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
+                if flags == .option {
+                    let handled = deleteSyllable(event, client: callbackClient as? IMKTextInput, capturedAt: entered)
+                    return finishFirstKey(handled, .rime)
+                }
+                if event.isARepeat && deletingSyllables { return finishFirstKey(true, .rime) }
+            }
             if let callbackEvent, callbackEvent.type == .keyDown, callbackEvent.keyCode == 48, callbackEvent.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                ai.acceptSuggestion(callbackEvent, client: callbackClient as? IMKTextInput, entered: entered) {
                 return finishFirstKey(true, .aiSuggestionAccepted)
@@ -254,7 +286,10 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     }
 
     nonisolated override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated { modeModifierArmed = nil }
+        MainActor.assumeIsolated {
+            modeModifierArmed = nil
+            deletingSyllables = false
+        }
         super.deactivateServer(sender)
     }
 

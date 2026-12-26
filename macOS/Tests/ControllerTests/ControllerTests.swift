@@ -72,6 +72,7 @@ struct ControllerTests {
         contextReranking(settings: isolated.settings)
         compositionKeys()
         forgetCandidate()
+        deleteSyllable()
         try deliveryAndRecovery(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         try inputLifecycleDiagnostics(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFEngine.stop()
@@ -1067,7 +1068,8 @@ struct ControllerTests {
         }
 
         check(controller.handle(backspace, client: client) && engine.qualitySnapshot().rawInput == "tianq", "forget: plain Backspace deletes a letter")
-        for (name, flags) in [("Control", NSEvent.ModifierFlags.control), ("Option", .option), ("Command", .command),
+        for (name, flags) in [("Control", NSEvent.ModifierFlags.control), ("Command", .command),
+                              ("Shift-Option", [.shift, .option]),
                               ("Shift-Control", [.shift, .control])] {
             let (chord, chordClient) = session()
             typeKeys(chord, chordClient, "tianqi")
