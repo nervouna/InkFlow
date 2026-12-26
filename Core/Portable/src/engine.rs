@@ -1228,7 +1228,6 @@ impl InputSession {
         let core = state.sessions.get_mut(&self.id).unwrap();
         core.preceding.clear();
         core.context_window = ContextWindow::Page;
-        core.promoted_page = None;
         Ok(())
     }
 

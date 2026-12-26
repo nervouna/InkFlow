@@ -129,6 +129,38 @@ extension ControllerTests {
             key(53)
         }
 
+        for (count, context) in [(3, "便"), (5, prefix)] {
+            settings.candidateCount = count
+            compose("xie", after: "")
+            let plain = engine.snapshot().candidates
+            key(53)
+            for boundary in ["secure", "switch", "activate"] {
+                compose("xie", after: context)
+                let shown = engine.snapshot().candidates
+                check(shown != plain)
+                let target = boundary == "switch" ? RecordingClient(document: "") : client
+                func send(_ code: UInt16, _ text: String = "") {
+                    check(controller.handle(keyEvent(code, text), client: target))
+                }
+                controller.secureInput = { boundary == "secure" }
+                if boundary == "activate" { controller.activateServer(client) }
+                send(119)
+                check(engine.qualitySnapshot().precedingContext.isEmpty)
+                check(engine.snapshot().candidates == shown, "\(boundary) End changed \(shown) to \(engine.snapshot())")
+                controller.secureInput = { false }
+                send(121)
+                check(engine.snapshot().page == 1)
+                send(116)
+                check(engine.snapshot().page == 0 && engine.snapshot().candidates == shown, boundary)
+                send(51, "\u{8}")
+                send(0, "e")
+                check(engine.snapshot().candidates == plain && engine.qualitySnapshot().precedingContext.isEmpty,
+                      "\(boundary) cannot revive a previous promotion after an edit")
+                send(53)
+            }
+        }
+        settings.candidateCount = 5
+
         for mode in ["secure", "missing", "secure-during-read"] {
             compose("xie", after: prefix)
             check(engine.snapshot().candidates.prefix(2) == ["写", "谢"])
