@@ -5,6 +5,7 @@ import Foundation
 extension VoiceSessionTests {
     @MainActor static func voiceTerms() async throws {
         try mailboxBoundaries()
+        try mailboxLiterals()
         let terms = try VoiceTerms([
             .init(trigger: "git", replacement: "Git"),
             .init(trigger: "git hub", replacement: "GitHub"),
@@ -98,6 +99,26 @@ extension VoiceSessionTests {
         session.stop(id: id)
         session.finalized(id: id)
         precondition(commits == expected, "Mailbox swallowed standalone terms: \(commits)")
+    }
+
+    @MainActor private static func mailboxLiterals() throws {
+        let terms = try VoiceTerms([.init(trigger: "face", replacement: "FaceTime")])
+        var commits: [String] = []
+        let session = VoiceSession(terms: terms, onPreview: { _ in },
+            onCommit: { commits.append($0.text) }, onRequestFinalize: { _ in }, onFinish: { _ in })
+        let id = session.start()
+        session.receiveFinal("user@[IPv6:face::1]", id: id)
+        session.receiveFinal("face;face@[IPv6:face::1];face@example.org;face", id: id)
+        session.receiveFinal("face<user@[IPv6:face:face::2]>face，face@[face]face", id: id)
+        session.receiveFinal("face user@[IPv6:face::1 face", id: id)
+        session.stop(id: id)
+        session.finalized(id: id)
+        precondition(commits == [
+            "user@[IPv6:face::1]",
+            "FaceTime;face@[IPv6:face::1];face@example.org;FaceTime",
+            "FaceTime<user@[IPv6:face:face::2]>FaceTime，face@[face]FaceTime",
+            "FaceTime user@[IPv6:face::1 FaceTime"
+        ], "Unexpected domain literal results \(commits)")
     }
 
     @MainActor private static func polishedTerms() async throws {

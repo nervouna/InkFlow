@@ -168,6 +168,13 @@ struct VoiceTerms {
         let separators = "，。、！？；（）「」『』“”‘’\""
         let tokens = text.indices.split { !escaped[$0] && (text[$0].isWhitespace || separators.contains(text[$0])) }
         for token in tokens {
+            var inDomainLiteral = false
+            for index in token.dropFirst() {
+                if text[index] == "[" && text[index - 1] == "@" { inDomainLiteral = true }
+                guard inDomainLiteral else { continue }
+                protected[index] = true
+                if text[index] == "]" && !escaped[index] { inDomainLiteral = false }
+            }
             for part in token.split(whereSeparator: { text[$0] == "," && !escaped[$0] }) {
                 let range = part.startIndex..<part.endIndex
                 let value = text[range]
