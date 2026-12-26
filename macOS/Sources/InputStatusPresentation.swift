@@ -7,10 +7,17 @@ enum InputStatus: Equatable {
     case traditional
     case chinesePunctuation
     case englishPunctuation
-    case voiceRecordingHold, voiceRecordingToggle, voiceCorrecting, voiceFallback, voiceFailed
+    case voiceRecordingHold(VoiceLevelMeter), voiceRecordingToggle(VoiceLevelMeter)
+    case voiceCorrecting, voiceFallback, voiceFailed
     case voiceNotReady, voiceLexiconWaiting
 
-    var persistent: Bool { [.voiceRecordingHold, .voiceRecordingToggle, .voiceCorrecting].contains(self) }
+    var activity: VoiceActivity? {
+        switch self {
+        case .voiceRecordingHold(let meter), .voiceRecordingToggle(let meter): .recording(meter)
+        case .voiceCorrecting: .polishing
+        default: nil
+        }
+    }
 
     var title: String {
         switch self {
@@ -20,9 +27,7 @@ enum InputStatus: Equatable {
         case .traditional: "繁体"
         case .chinesePunctuation: "中文标点"
         case .englishPunctuation: "英文标点"
-        case .voiceRecordingHold: "松开结束"
-        case .voiceRecordingToggle: "再次双击结束"
-        case .voiceCorrecting: "正在润色"
+        case .voiceRecordingHold, .voiceRecordingToggle, .voiceCorrecting: ""
         case .voiceFallback: "润色未完成，已使用原始识别"
         case .voiceFailed: "语音未完成，已取消"
         case .voiceNotReady: "请在设置的「语音」页准备识别"
@@ -46,6 +51,7 @@ final class NativeInputStatusPresentation: InputStatusPresenting {
             panel?.hide()
             return
         }
+        if status == .voiceCorrecting, panel?.showPolishingIfVisible() == true { return }
         guard let caretRect = Self.caretRect(for: client, characterIndex: characterIndex) else {
             panel?.hide()
             return

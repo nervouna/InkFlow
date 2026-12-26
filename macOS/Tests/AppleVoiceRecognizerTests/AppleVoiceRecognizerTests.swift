@@ -131,7 +131,9 @@ struct AppleVoiceRecognizerTests {
         let input = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
         let output = await analyzerFormat()
         let feed = try VoiceAudioFeed(input: input, output: output)
-        let tap = feed.makeTap()
+        let meter = VoiceLevelMeter()
+        let tap = feed.makeTap(meter: meter)
+        precondition(meter.takeLevel() == nil)
         await Task.detached {
             precondition(!Thread.isMainThread)
             let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
@@ -140,7 +142,9 @@ struct AppleVoiceRecognizerTests {
             buffer.floatChannelData![0].initialize(repeating: 0, count: 4800)
             tap(buffer, AVAudioTime(sampleTime: 0, atRate: 48000))
         }.value
+        precondition(meter.takeLevel() == 0)
         feed.finish()
+        voiceMeter(meter, stoppedTap: tap)
         var frameCount = 0
         for try await sample in feed.stream {
             precondition(sample.buffer.format.sampleRate == output.sampleRate)

@@ -87,16 +87,17 @@ final class VoiceAudioFeed: @unchecked Sendable {
         (stream, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(capacity))
     }
 
-    nonisolated func makeTap() -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
-        { [self] buffer, _ in self.consume(buffer) }
+    nonisolated func makeTap(meter: VoiceLevelMeter? = nil) -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+        { [self] buffer, _ in self.consume(buffer, meter: meter) }
     }
 
-    private func consume(_ buffer: AVAudioPCMBuffer) {
+    private func consume(_ buffer: AVAudioPCMBuffer, meter: VoiceLevelMeter?) {
         lock.lock(); defer { lock.unlock() }
         guard !ended else { return }
         guard buffer.frameLength > 0, buffer.frameLength <= 8192 else {
             end(VoiceRecognitionError.audio); return
         }
+        meter?.record(buffer)
         let frames = ceil(Double(buffer.frameLength) * outputFormat.sampleRate / buffer.format.sampleRate) + 32
         guard frames <= 32768, let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: AVAudioFrameCount(frames)) else {
             end(VoiceRecognitionError.audio); return
@@ -186,6 +187,7 @@ final class AppleVoiceRecognizer: VoiceRecognitionServing {
         var onVolatile: (String) -> Void
         var onFinalized: () -> Void
         var onFailure: () -> Void
+        var meter = VoiceLevelMeter()
     }
 
     static func microphoneAllowed(requestPermission: Bool,
@@ -332,7 +334,7 @@ final class AppleVoiceRecognizer: VoiceRecognitionServing {
                 throw error
             }
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: natural, block: feed.makeTap())
+        input.installTap(onBus: 0, bufferSize: 1024, format: natural, block: feed.makeTap(meter: callbacks?.meter))
         engine.prepare()
         guard id == token else { feed.finish(); await analyzer.cancelAndFinishNow(); return }
         if stopped {

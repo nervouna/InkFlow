@@ -26,6 +26,7 @@ private final class InputStatusWindow: NSPanel {
 final class InputStatusPanel {
     private let panel: InputStatusWindow
     private let label: NSTextField
+    private let voice = VoiceActivityView()
     private var dismissTimer: Timer?
 
     init() {
@@ -58,25 +59,35 @@ final class InputStatusPanel {
         background.layer?.cornerRadius = 10
         background.layer?.masksToBounds = true
         background.addSubview(label)
+        background.addSubview(voice)
         panel.contentView = background
     }
 
     func show(_ status: InputStatus, above caretRect: NSRect,
               screens: [NSRect] = NSScreen.screens.map(\.visibleFrame)) {
+        let activity = status.activity
+        label.isHidden = activity != nil
         label.stringValue = status.title
         panel.setAccessibilityValue(status.title)
-        let size = InputStatusLayout.panelSize(for: label.fittingSize)
-        panel.setContentSize(size)
-        label.frame = InputStatusLayout.contentFrame(in: size)
+        let size = InputStatusLayout.panelSize(for: activity == nil ? label.fittingSize : VoiceActivityView.size)
         guard let frame = Self.position(caretRect: caretRect, panelSize: size, screens: screens) else {
             hide()
             return
+        }
+        panel.setContentSize(size)
+        let content = InputStatusLayout.contentFrame(in: size)
+        if let activity {
+            voice.frame = content
+            voice.show(activity)
+        } else {
+            voice.hide()
+            label.frame = content
         }
         panel.setFrame(frame, display: true)
         if !panel.isVisible { panel.orderFrontRegardless() }
         dismissTimer?.invalidate()
         dismissTimer = nil
-        guard !status.persistent else { return }
+        guard activity == nil else { return }
         let timer = Timer(timeInterval: 0.9, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.hide() }
         }
@@ -84,7 +95,14 @@ final class InputStatusPanel {
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    func showPolishingIfVisible() -> Bool {
+        guard panel.isVisible, !voice.isHidden else { return false }
+        voice.show(.polishing)
+        return true
+    }
+
     func hide() {
+        voice.hide()
         dismissTimer?.invalidate()
         dismissTimer = nil
         panel.orderOut(nil)
