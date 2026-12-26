@@ -7,6 +7,7 @@ extension VoiceSessionTests {
         let terms = try VoiceTerms([
             .init(trigger: "git", replacement: "Git"),
             .init(trigger: "git hub", replacement: "GitHub"),
+            .init(trigger: "hub service", replacement: "HubService"),
             .init(trigger: "GitHub", replacement: "chained"),
             .init(trigger: "node js", replacement: "Node.js"),
             .init(trigger: "c++", replacement: "C++"),
@@ -24,6 +25,9 @@ extension VoiceSessionTests {
         precondition(previews == ["git hub"] && commits.isEmpty)
         let protected = [
             "https://host/git?name=git#git", "www.git.example", "git@example.com", "git+tag@example.com",
+            #""git hub"@example.com"#, #"/tmp/a\ git hub"#, #""/tmp/a \" git hub""#,
+            "https://example.com/a'git", "git'o@example.com", "https://example.org/a,git",
+            "https://host/first,git@example.org,git", #"/tmp/a\ git\ hub"#,
             "git.example", "project.git", "sub.a.b", "node js.example", "git-hub.example",
             "./git", "~/git", "lib/git/src", "C:\\bin\\git", "\"/Users/A B/git hub and git\"",
             "'C:\\My git hub\\project'", "「~/some git hub notes」", "“/a/git hub and git”",
@@ -41,6 +45,11 @@ extension VoiceSessionTests {
         for (input, output) in [
             ("用GiT\t  hub查git！", "用GitHub查Git！"),
             ("red blue ocean", "red longer"),
+            ("git hub service", "Git HubService"),
+            ("git hub,git@example.org", "GitHub,git@example.org"),
+            ("git@domain.org,git hub", "git@domain.org,GitHub"),
+            ("git hub,https://example.com/a,git", "GitHub,https://example.com/a,git"),
+            (#""git hub"@example.org,git hub"#, #""git hub"@example.org,GitHub"#),
             ("（node\u{3000}Js） c++、a.b", "（Node.js） C++、A.B"),
             ("git hub, git hub; git.", "GitHub, GitHub; Git."),
             ("git https://host/git，git。", "Git https://host/git，Git。"),
@@ -52,9 +61,8 @@ extension VoiceSessionTests {
         session.stop(id: id)
         session.finalized(id: id)
         precondition(commits.count == expected.count)
-        for (actual, wanted) in zip(commits, expected) {
-            precondition(actual == wanted, "Expected \(wanted), got \(actual)")
-        }
+        let failures = zip(commits, expected).filter { $0 != $1 }
+        precondition(failures.isEmpty, "Unexpected voice term results \(failures)")
         try await polishedTerms()
         try await timedOutTerms()
         try await tailTerms()

@@ -86,25 +86,27 @@ struct VoiceTerms {
             guard character == "." || character == "-", source.indices.contains(index + step) else { return false }
             return Self.isWord(source[index + step])
         }
-        var matches: [Match] = []
-        for start in source.indices where !embedded(at: start - 1, step: -1) {
+        func longest(from start: Int, before limit: Int) -> Match? {
             var node = 0
             var end = start
             var length = 0
             var longest: Match?
-            while end < source.count, !protected[end], let next = nodes[node].next[folded[end]] {
+            while end < limit, !protected[end], let next = nodes[node].next[folded[end]] {
                 node = next
                 length += 1
                 end += 1
-                while end < source.count && folded[end - 1] == " " && folded[end] == " " { end += 1 }
+                while end < limit && folded[end - 1] == " " && folded[end] == " " { end += 1 }
                 if let replacement = nodes[node].replacement, !embedded(at: end, step: 1) {
                     longest = Match(range: start..<end, length: length, replacement: replacement)
                 }
             }
-            if let longest { matches.append(longest) }
+            return longest
         }
-        guard !matches.isEmpty else { return nil }
-        let selected = Self.unambiguous(matches, count: source.count)
+        var matches: [Match] = []
+        for start in source.indices where !embedded(at: start - 1, step: -1) {
+            if let match = longest(from: start, before: source.count) { matches.append(match) }
+        }
+        let selected = Self.unambiguous(&matches, count: source.count, longest: longest)
         guard !selected.isEmpty else { return nil }
         var result = ""
         var size = 0
@@ -122,16 +124,28 @@ struct VoiceTerms {
         return result.utf16.count <= limit ? result : nil
     }
 
-    private static func unambiguous(_ matches: [Match], count: Int) -> IndexSet {
+    private static func unambiguous(_ matches: inout [Match], count: Int, longest: (Int, Int) -> Match?) -> IndexSet {
+        guard let maximum = matches.map(\.length).max() else { return [] }
+        var byLength = [[Int]](repeating: [], count: maximum + 1)
+        for index in matches.indices { byLength[matches[index].length].append(index) }
         var owners = [Int?](repeating: nil, count: count)
         var selected = IndexSet()
-        for index in matches.indices.sorted(by: { matches[$0].length > matches[$1].length }) {
-            let match = matches[index]
-            let overlaps = match.range.compactMap { owners[$0] }
-            if overlaps.contains(where: { matches[$0].length > match.length }) { continue }
-            if overlaps.isEmpty { selected.insert(index) }
-            for other in overlaps { selected.remove(other) }
-            for position in match.range { owners[position] = index }
+        for length in byLength.indices.reversed() {
+            for index in byLength[length] {
+                let range = matches[index].range
+                let overlaps = range.compactMap { owners[$0] }
+                if let blocker = overlaps.first(where: { matches[$0].length > length }) {
+                    let end = matches[blocker].range.lowerBound
+                    if range.lowerBound < end, let shorter = longest(range.lowerBound, end) {
+                        matches[index] = shorter
+                        byLength[shorter.length].append(index)
+                    }
+                    continue
+                }
+                if overlaps.isEmpty { selected.insert(index) }
+                for other in overlaps { selected.remove(other) }
+                for position in range { owners[position] = index }
+            }
         }
         return selected
     }
@@ -141,13 +155,21 @@ struct VoiceTerms {
         func protect(_ range: Range<Int>) {
             for index in range { protected[index] = true }
         }
-        let separators = "，。、！？；（）「」『』“”‘’\"'`"
-        let tokens = text.indices.split { text[$0].isWhitespace || separators.contains(text[$0]) }
+        var escaped = [Bool](repeating: false, count: text.count)
+        for index in text.indices.dropFirst() {
+            escaped[index] = !escaped[index - 1] && text[index - 1] == "\\"
+        }
+        let separators = "，。、！？；（）「」『』“”‘’\"`"
+        let tokens = text.indices.split { !escaped[$0] && (text[$0].isWhitespace || separators.contains(text[$0])) }
         for token in tokens {
-            let range = token.startIndex..<token.endIndex
-            let value = text[range]
-            if value.contains("/") || value.contains("\\") || value.contains("@") || value.starts(with: "www.") {
-                protect(range)
+            for part in token.split(whereSeparator: { text[$0] == "," && !escaped[$0] }) {
+                let range = part.startIndex..<part.endIndex
+                let value = text[range]
+                if value.contains("/") || value.contains("\\") || value.starts(with: "www.") {
+                    protect(range.lowerBound..<token.endIndex)
+                    break
+                }
+                if value.contains("@") { protect(range) }
             }
         }
         let quotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"]
@@ -163,10 +185,13 @@ struct VoiceTerms {
                 else if codeFence == width { codeFence = 0 }
             } else if codeFence != 0 {
                 protected[index] = true
+            } else if escaped[index] {
+                continue
             } else if let opening = start {
                 if letter == quotes[text[opening]] || letter.isNewline {
                     let range = opening..<index
-                    if text[range].contains("/") || text[range].contains("\\") { protect(range) }
+                    let mailbox = index + 1 < text.count && text[index + 1] == "@"
+                    if mailbox || text[range].contains("/") || text[range].contains("\\") { protect(range) }
                     start = nil
                 }
             } else if letter == "'", index > 0, isWord(text[index - 1]) {
