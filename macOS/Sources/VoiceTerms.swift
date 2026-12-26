@@ -159,7 +159,7 @@ struct VoiceTerms {
         for index in text.indices.dropFirst() {
             escaped[index] = !escaped[index - 1] && text[index - 1] == "\\"
         }
-        let separators = "，。、！？；（）「」『』“”‘’\"`"
+        let separators = "，。、！？；（）「」『』“”‘’\""
         let tokens = text.indices.split { !escaped[$0] && (text[$0].isWhitespace || separators.contains(text[$0])) }
         for token in tokens {
             for part in token.split(whereSeparator: { text[$0] == "," && !escaped[$0] }) {
@@ -173,11 +173,19 @@ struct VoiceTerms {
             }
         }
         let quotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"]
-        var start: Int?
+        var openings = [Character: Int]()
+        func finishLine(at end: Int) {
+            for opening in openings.values where opening + 1 < end && protected[opening + 1] {
+                let first = text[(opening + 1)..<end].prefix { !$0.isWhitespace }
+                if first.contains("/") || first.contains("\\") { protect(opening..<end) }
+            }
+            openings.removeAll(keepingCapacity: true)
+        }
         var codeFence = 0
         for index in text.indices {
             let letter = text[index]
             if letter == "`" {
+                if codeFence == 0 && protected[index] && index > 0 && protected[index - 1] { continue }
                 protected[index] = true
                 if index > 0 && text[index - 1] == letter { continue }
                 let width = text[index...].prefix(while: { $0 == letter }).count
@@ -187,22 +195,21 @@ struct VoiceTerms {
                 protected[index] = true
             } else if escaped[index] {
                 continue
-            } else if let opening = start {
-                if letter == quotes[text[opening]] || letter.isNewline {
+            } else if letter.isNewline {
+                finishLine(at: index)
+            } else {
+                if let opening = openings.removeValue(forKey: letter) {
                     let range = opening..<index
                     let mailbox = index + 1 < text.count && text[index + 1] == "@"
                     if mailbox || text[range].contains("/") || text[range].contains("\\") { protect(range) }
-                    start = nil
                 }
-            } else if letter == "'", index > 0, isWord(text[index - 1]) {
-                continue
-            } else if quotes[letter] != nil {
-                start = index
+                guard let closing = quotes[letter] else { continue }
+                if letter == closing, index > 0, isWord(text[index - 1]),
+                   index + 1 == text.count || text[index + 1].isWhitespace { continue }
+                openings[closing] = index
             }
         }
-        if let start, text[start...].contains("/") || text[start...].contains("\\") {
-            protect(start..<text.count)
-        }
+        finishLine(at: text.count)
         return protected
     }
 }
