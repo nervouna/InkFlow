@@ -26,12 +26,8 @@ bash Core/scripts/prepare-rime.sh build/shared-rime
 
 The result contains source dictionaries and configuration. Compiled tables and prisms must be prepared by each target's runtime; never copy a macOS compiled cache to Linux.
 
-```sh
-bash Core/scripts/test-prepare-rime.sh
-```
-
-The shell fixtures use small stand-in generators to isolate admission and delivery. On macOS, run the
-focused units to exercise the real generators.
+On Linux, run `bash Core/scripts/test-prepare-rime.sh` to test admission and delivery with stand-in generators.
+On macOS, the `preparation` unit runs the same fixtures. Run it alongside the real generator and quality tests.
 
 ```sh
 bash macOS/scripts/test.sh preparation dictionary-generator quality-baseline quality-metadata
