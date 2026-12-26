@@ -56,7 +56,12 @@ extension ControllerTests {
             let before = engine.snapshot()
             expect(controller, client, "nihaom")
             check(before.preedit == "ni hao m")
+            client.testIdentifierProvider = {
+                check(engine.qualitySnapshot().rawInput == "nihaom", "No client lookup between edit and delivery")
+                return client.testClientID
+            }
             check(controller.handle(delete, client: client), "Option-Backspace must consume a partial tail")
+            client.testIdentifierProvider = nil
             expect(controller, client, "nihao")
             let after = engine.snapshot()
             check(after.preedit == "ni hao" && after.candidates.first == "你好"
@@ -152,6 +157,49 @@ extension ControllerTests {
             check(!controller.handle(repeated, client: client))
             check(!controller.handle(repeated, client: other) && other.mutations.isEmpty)
         }
+        for changedRange in ["selection", "mark", "same-length mark"] {
+            let (controller, client) = session("nihao")
+            let original = client.document
+            let mutations = client.mutations
+            if changedRange == "mark" {
+                client.onSelectedRange = {
+                    client.onSelectedRange = nil
+                    client.mark = NSRange(location: 0, length: 1)
+                }
+            } else {
+                client.testBundleIdentifierProvider = {
+                    client.testBundleIdentifierProvider = nil
+                    if changedRange == "selection" {
+                        client.mark = NSRange(location: NSNotFound, length: 0)
+                        client.selection = NSRange(location: 0, length: 1)
+                    } else {
+                        client.mark.location = 0
+                        client.selection.location = client.mark.length
+                    }
+                    return client.testBundleID
+                }
+            }
+            check(controller.handle(delete, client: client))
+            check(client.document == original && client.mutations == mutations && client.insertions.isEmpty,
+                  "A changed \(changedRange) must prevent delivery: \(client.document ?? "")")
+            check(controller.engine!.qualitySnapshot().rawInput == "nihao")
+        }
+        do {
+            let (controller, client) = session("nihao")
+            let other = RecordingClient(document: "other")
+            client.testBundleIdentifierProvider = {
+                client.testBundleIdentifierProvider = nil
+                controller.deactivateServer(client)
+                controller.activateServer(other)
+                check(controller.handle(keyEvent(7, "x"), client: other))
+                return client.testBundleID
+            }
+            check(controller.handle(delete, client: client))
+            check(client.document == "A😀你好B" && other.document == "otherx")
+            check(client.insertions.count == 1 && other.insertions.isEmpty)
+            check(controller.engine!.qualitySnapshot().rawInput == "x")
+        }
+        print("PASS Option-Backspace: changed selection, replaced mark and reentrant client activation")
         do {
             let (controller, client) = session("nihao")
             check(settings.shortcuts.set(ShortcutBinding.recorded(from: delete)!, for: .inputMode))
