@@ -155,6 +155,12 @@ struct VoiceTerms {
         func protect(_ range: Range<Int>) {
             for index in range { protected[index] = true }
         }
+        func protectMailboxes(in range: Range<Int>) {
+            let separators = ";:()<>[]：【】《》〈〉"
+            for address in range.split(whereSeparator: { separators.contains(text[$0]) }) {
+                if address.contains(where: { text[$0] == "@" }) { protect(address) }
+            }
+        }
         var escaped = [Bool](repeating: false, count: text.count)
         for index in text.indices.dropFirst() {
             escaped[index] = !escaped[index - 1] && text[index - 1] == "\\"
@@ -169,7 +175,7 @@ struct VoiceTerms {
                     protect(range.lowerBound..<token.endIndex)
                     break
                 }
-                if value.contains("@") { protect(range) }
+                if value.contains("@") { protectMailboxes(in: range) }
             }
         }
         let quotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"]

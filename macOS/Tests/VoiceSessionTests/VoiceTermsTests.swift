@@ -4,6 +4,7 @@ import Foundation
 
 extension VoiceSessionTests {
     @MainActor static func voiceTerms() async throws {
+        try mailboxBoundaries()
         let terms = try VoiceTerms([
             .init(trigger: "git", replacement: "Git"),
             .init(trigger: "git hub", replacement: "GitHub"),
@@ -33,6 +34,8 @@ extension VoiceSessionTests {
             "git`hub@example.org", "git!#$%&'*+-/=?^_`{|}~hub@example.org",
             "https://example.com/a'git", "git'o@example.com", "https://example.org/a,git",
             "https://host/first,git@example.org,git", #"/tmp/a\ git\ hub"#,
+            "git://example.org/a;git:git(git)", "https://host/a(git)/git@example.org;git",
+            "/tmp/a;git", "git:/tmp/git", "./a[git]/b:git", "git+tag@example.org",
             "git.example", "project.git", "sub.a.b", "node js.example", "git-hub.example",
             "./git", "~/git", "lib/git/src", "C:\\bin\\git", "\"/Users/A B/git hub and git\"",
             "'C:\\My git hub\\project'", "「~/some git hub notes」", "“/a/git hub and git”",
@@ -77,6 +80,24 @@ extension VoiceSessionTests {
         try await timedOutTerms()
         try await tailTerms()
         try boundedTerms()
+    }
+
+    @MainActor private static func mailboxBoundaries() throws {
+        let terms = try VoiceTerms([.init(trigger: "git hub", replacement: "GitHub")])
+        var commits: [String] = []
+        var expected: [String] = []
+        let session = VoiceSession(terms: terms, onPreview: { _ in },
+            onCommit: { commits.append($0.text) }, onRequestFinalize: { _ in }, onFinish: { _ in })
+        let id = session.start()
+        for separator in ",;:()<>[]：；【】《》" {
+            session.receiveFinal("git@example.org\(separator)git hub", id: id)
+            session.receiveFinal("git hub\(separator)git@example.org", id: id)
+            expected.append("git@example.org\(separator)GitHub")
+            expected.append("GitHub\(separator)git@example.org")
+        }
+        session.stop(id: id)
+        session.finalized(id: id)
+        precondition(commits == expected, "Mailbox swallowed standalone terms: \(commits)")
     }
 
     @MainActor private static func polishedTerms() async throws {
