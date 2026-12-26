@@ -6,7 +6,7 @@ import InkFlowNativeTestSupport
 import InkFlowTestSupport
 
 @MainActor
-private final class FakeVoice: VoiceRecognitionServing {
+final class FakeVoice: VoiceRecognitionServing {
     var isReady = true
     var prepares = 0, starts = 0, stops = 0, cancels = 0
     var id: UUID?
@@ -22,7 +22,7 @@ private final class FakeVoice: VoiceRecognitionServing {
 }
 
 @MainActor
-private final class VoiceStatus: InputStatusPresenting {
+final class VoiceStatus: InputStatusPresenting {
     var values: [InputStatus] = []
     var visible: InputStatus?
     func present(_ status: InputStatus, client: IMKTextInput?, characterIndex: Int) {
@@ -33,7 +33,7 @@ private final class VoiceStatus: InputStatusPresenting {
 }
 
 @MainActor
-private final class VoiceHarness {
+final class VoiceHarness {
     let isolated = IsolatedSettings()
     let fake = FakeVoice()
     let client = RecordingClient(document: "前🙂")
@@ -107,6 +107,7 @@ struct VoiceControllerTests {
         await activationBeforeDeactivation()
         await activationDuringInitialCapture()
         try await applicationPolishRouting()
+        try await voiceTerms()
         await deliveryAndFallback()
         await cancellationAndIdentity()
         await reentrancy()

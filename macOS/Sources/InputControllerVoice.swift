@@ -317,7 +317,7 @@ final class IFInputControllerVoice {
         } }
         let model = VoiceSession(limits: sessionLimits, aliases: aliasSnapshot, onAliasHit: { [weak self] count in
             self?.emitEffectiveness(.init(source: .voiceAlias, event: .hit, count: count))
-        }, correct: correct,
+        }, terms: controller.settings.voiceTerms, correct: correct,
             onPreview: { [weak self] text in self?.preview(text, epoch: expected) },
             onCommit: { [weak self] commit in self?.commit(commit, epoch: expected) },
             onRequestFinalize: { [weak self] id in
@@ -443,7 +443,7 @@ final class IFInputControllerVoice {
         beginDelivery()
         defer { endDelivery() }
         discardLearningObservation()
-        let insertionStart = selectedTextTransaction ? nil :
+        let insertionStart = selectedTextTransaction || commit.usedVoiceTerms ? nil :
             ownedInsertionStart(owned.client, expected: owned, revision: expected)
         guard epoch == expected, validate() else { return }
         VoiceDiagnostics.emit(.submitted, id: id, sequence: commit.sequence)
@@ -452,6 +452,7 @@ final class IFInputControllerVoice {
         selectedTextTransaction = false
         owned.client.insertText(commit.text, replacementRange: NSRange(location: NSNotFound, length: 0))
         VoiceDiagnostics.emit(.insertionReturned, id: id, sequence: commit.sequence)
+        guard !commit.usedVoiceTerms else { return }
         let retained = commit.segment.aliases.retainedHitCount(in: commit.text)
         if retained > 0 {
             emitEffectiveness(.init(source: .voiceAlias, event: .laterReuse, count: retained))

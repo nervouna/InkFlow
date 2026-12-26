@@ -8,6 +8,7 @@ struct VoiceSettingsView: View {
     var showAIService: () -> Void = {}
     var pickApplication: VoicePolishApplicationPicker.Action = VoicePolishApplicationPicker.pick
     @State private var showingPolishRules = false
+    @State private var showingTerms = false
 
     var body: some View {
         Form {
@@ -26,6 +27,8 @@ struct VoiceSettingsView: View {
                 case nil:
                     EmptyView()
                 }
+                Button("管理语音专名", systemImage: "text.book.closed") { showingTerms = true }
+                    .accessibilityIdentifier("voice.terms")
             }
             Section("快捷键") {
                 LabeledContent("按住说话", value: shortcuts.title(for: .voiceHold))
@@ -53,6 +56,9 @@ struct VoiceSettingsView: View {
         }
         .sheet(isPresented: $showingPolishRules) {
             VoicePolishRulesView(settings: settings, pickApplication: pickApplication)
+        }
+        .sheet(isPresented: $showingTerms) {
+            VoiceTermsView(settings: settings)
         }
     }
 

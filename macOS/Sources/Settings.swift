@@ -107,6 +107,8 @@ final class IFSettings: ObservableObject {
     private(set) var customPhrasesLoadError: String?
     private(set) var voicePolishRules: [VoicePolishRule] = []
     private(set) var voicePolishRulesLoadError: String?
+    @Published private(set) var voiceTerms = VoiceTerms()
+    private(set) var voiceTermsLoadError: String?
     @Published var inputSettingsError: String?
     @Published var personalDataRecoveryRequired = false
     @Published var personalDataApplying = false
@@ -221,7 +223,47 @@ final class IFSettings: ObservableObject {
         smart = IFSmartSettings(defaults: defaults, credentials: aiCredentials)
         loadCustomPhrases()
         loadVoicePolishRules()
+        if let stored = defaults.object(forKey: "voiceTerms") {
+            do {
+                guard let data = stored as? Data, data.count <= 128 * 1024 else {
+                    throw VoiceTerms.ValidationError("数据格式无效。")
+                }
+                voiceTerms = try VoiceTerms(JSONDecoder().decode([VoiceTerms.Rule].self, from: data))
+            } catch {
+                voiceTermsLoadError = "无法读取本机语音专名，已保留原数据。"
+            }
+        }
         shortcuts.writeBlocked = { [weak self] in self?.personalDataWriteBlocked ?? false }
+    }
+
+    func saveVoiceTerm(originalTrigger: String? = nil, trigger: String, replacement: String) throws {
+        let rule = VoiceTerms.Rule(trigger: trigger, replacement: replacement)
+        var rules = voiceTerms.rules
+        if let originalTrigger {
+            guard let index = rules.firstIndex(where: { $0.trigger == originalTrigger }) else {
+                throw VoiceTerms.ValidationError("要编辑的语音专名已不存在。")
+            }
+            rules[index] = rule
+        } else {
+            rules.append(rule)
+        }
+        try persistVoiceTerms(rules)
+    }
+
+    func deleteVoiceTerm(trigger: String) throws {
+        let rules = voiceTerms.rules.filter { $0.trigger != trigger }
+        guard rules.count < voiceTerms.rules.count else {
+            throw VoiceTerms.ValidationError("要删除的语音专名已不存在。")
+        }
+        try persistVoiceTerms(rules)
+    }
+
+    private func persistVoiceTerms(_ rules: [VoiceTerms.Rule]) throws {
+        guard !personalDataWriteBlocked else { throw PersonalDataError("recovery-required") }
+        if let voiceTermsLoadError { throw VoiceTerms.ValidationError(voiceTermsLoadError) }
+        let terms = try VoiceTerms(rules)
+        defaults.set(try JSONEncoder().encode(terms.rules), forKey: "voiceTerms")
+        voiceTerms = terms
     }
 
     private func loadCustomPhrases() {

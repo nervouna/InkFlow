@@ -251,6 +251,7 @@ struct VoiceSessionTests {
     }
 
     @MainActor static func main() async throws {
+        try await voiceTerms()
         _ = try await stream(count: 100, polish: false)
         let short = try await stream(count: 3, polish: true)
         let long = try await stream(count: 100, polish: true)
