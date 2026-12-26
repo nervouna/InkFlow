@@ -117,12 +117,12 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let deliveringEngine = engine
         deliveringEngine?.beginDelivery()
         defer { deliveringEngine?.endDelivery() }
-        associateQualityClient(client)
+        if event == nil { associateQualityClient(client) }
         var commit = engine?.takeCommit(recordQuality: false) ?? ""
         if !precedingText.isEmpty, commit == "）", let event, event.characters == ")",
            event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
            engine?.asciiMode == false, engine?.inputPreferences?[.englishPunctuation] == false,
-           IFPrecedingText.needsASCIIParenthesis(after: precedingText) {
+           IFPrecedingText.needsASCIIParenthesis(after: precedingText), !secureInput() {
             commit = ")"
         }
         if !commit.isEmpty {

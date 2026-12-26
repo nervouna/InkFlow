@@ -82,6 +82,39 @@ extension ControllerTests {
         controller.commitComposition(second)
         check(second.mutations == ["insert:）"] && first.mutations == ["insert:)"])
 
+        let source = RecordingClient(document: "f(字")
+        let other = RecordingClient(document: "B")
+        source.testBundleIdentifierProvider = {
+            if source.bundleIdentifierReads == 2 {
+                source.testBundleIdentifierProvider = nil
+                controller.commitComposition(other)
+            }
+            return source.testBundleID
+        }
+        insertClose(source, expected: ")", document: "f(字)")
+        source.testBundleIdentifierProvider = nil
+        check(source.bundleIdentifierReads == 1 && other.document == "B" && other.mutations.isEmpty,
+              "No second identity lookup can route an undelivered close to another client")
+
+        let protected = RecordingClient(document: "f(密")
+        protected.testBundleIdentifierProvider = {
+            if protected.bundleIdentifierReads == 2 { isSecure = true }
+            return protected.testBundleID
+        }
+        insertClose(protected, expected: ")", document: "f(密)")
+        protected.testBundleIdentifierProvider = nil
+        check(!isSecure && protected.bundleIdentifierReads == 1)
+
+        let late = RecordingClient(document: "f(晚")
+        controller.secureInput = {
+            let current = isSecure
+            if !late.requests.isEmpty { isSecure = true }
+            return current
+        }
+        insertClose(late, expected: "）", document: "f(晚）")
+        check(isSecure)
+        controller.secureInput = { false }
+
         let composing = RecordingClient(document: "f(")
         for letter in "nihao" { check(controller.handle(keyEvent(0, String(letter)), client: composing)) }
         check(composing.requests.count == 1)
