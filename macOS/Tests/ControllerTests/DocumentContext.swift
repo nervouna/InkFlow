@@ -129,35 +129,66 @@ extension ControllerTests {
             key(53)
         }
 
-        for (count, context) in [(3, "便"), (5, prefix)] {
+        func checkBoundary(_ boundary: String, _ context: String, _ input: String, plain: [String], action: String) {
+            compose(input, after: context)
+            let shown = engine.snapshot().candidates
+            check(context.isEmpty ? shown == plain : shown != plain)
+            let target = boundary == "switch" ? RecordingClient(document: "") : client
+            func send(_ code: UInt16, _ text: String = "") {
+                check(controller.handle(keyEvent(code, text), client: target))
+            }
+            controller.secureInput = { boundary == "secure" }
+            if boundary == "activate" { controller.activateServer(client) }
+            send(119)
+            check(engine.qualitySnapshot().precedingContext.isEmpty)
+            check(engine.snapshot().candidates == shown, "\(boundary) End changed \(shown) to \(engine.snapshot())")
+            controller.secureInput = { false }
+            send(121)
+            check(engine.snapshot().page == 1)
+            send(116)
+            check(engine.snapshot().page == 0 && engine.snapshot().candidates == shown, boundary)
+            if action == "edit" {
+                send(51, "\u{8}")
+                send(0, String(input.suffix(1)))
+                check(engine.snapshot().candidates == plain && engine.qualitySnapshot().precedingContext.isEmpty,
+                      "\(boundary) cannot revive the old order after an edit")
+                send(53)
+                return
+            }
+            target.mutations.removeAll()
+            if action == "space" { send(49, " ") }
+            else { send(19, "2") }
+            let expected = action == "space" ? shown[0] : shown[1]
+            check(target.mutations == ["insert:" + expected], "\(boundary) \(action) must select \(expected)")
+            engine.key(0xff08)
+        }
+
+        for (count, context, input) in [(5, "准备午", "can"), (3, "便", "xie"), (5, prefix, "xie"), (5, "", "can")] {
             settings.candidateCount = count
-            compose("xie", after: "")
+            compose(input, after: "")
             let plain = engine.snapshot().candidates
             key(53)
             for boundary in ["secure", "switch", "activate"] {
-                compose("xie", after: context)
-                let shown = engine.snapshot().candidates
-                check(shown != plain)
-                let target = boundary == "switch" ? RecordingClient(document: "") : client
-                func send(_ code: UInt16, _ text: String = "") {
-                    check(controller.handle(keyEvent(code, text), client: target))
+                for action in ["edit", "space", "digit"] {
+                    checkBoundary(boundary, context, input, plain: plain, action: action)
                 }
-                controller.secureInput = { boundary == "secure" }
-                if boundary == "activate" { controller.activateServer(client) }
-                send(119)
-                check(engine.qualitySnapshot().precedingContext.isEmpty)
-                check(engine.snapshot().candidates == shown, "\(boundary) End changed \(shown) to \(engine.snapshot())")
-                controller.secureInput = { false }
-                send(121)
-                check(engine.snapshot().page == 1)
-                send(116)
-                check(engine.snapshot().page == 0 && engine.snapshot().candidates == shown, boundary)
-                send(51, "\u{8}")
-                send(0, "e")
-                check(engine.snapshot().candidates == plain && engine.qualitySnapshot().precedingContext.isEmpty,
-                      "\(boundary) cannot revive a previous promotion after an edit")
-                send(53)
             }
+        }
+        for (count, context, page, winner) in [(9, "装", 1, "卸"), (3, "便", 3, "携")] {
+            settings.candidateCount = count
+            compose("xie", after: context)
+            for _ in 0..<page { key(121) }
+            let later = engine.snapshot().candidates
+            check(later.first == winner, "Expected \(winner) on page \(page + 1): \(later)")
+            controller.secureInput = { true }
+            key(116)
+            controller.secureInput = { false }
+            key(121)
+            check(engine.snapshot().candidates == later && engine.qualitySnapshot().precedingContext.isEmpty,
+                  "Preserve the visible page \(later), got \(engine.snapshot())")
+            key(49, " ")
+            check(client.document == context + winner)
+            engine.key(0xff08)
         }
         settings.candidateCount = 5
 

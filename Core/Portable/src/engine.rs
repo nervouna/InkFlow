@@ -170,7 +170,8 @@ enum ContextWindow {
     Second,
 }
 
-struct PromotedPage {
+struct PreservedPage {
+    number: i32,
     input: String,
     words: Vec<String>,
     order: Vec<usize>,
@@ -188,7 +189,7 @@ struct Core {
     error: Option<ConfigurationError>,
     preceding: String,
     context_window: ContextWindow,
-    promoted_page: Option<PromotedPage>,
+    preserved_page: Option<PreservedPage>,
     ordered_content: Option<crate::Snapshot>,
     order: Vec<usize>,
     metadata: Option<Vec<Metadata>>,
@@ -209,7 +210,7 @@ impl Core {
             error: None,
             preceding: String::new(),
             context_window: ContextWindow::Page,
-            promoted_page: None,
+            preserved_page: None,
             ordered_content: None,
             order: Vec::new(),
             metadata: None,
@@ -244,7 +245,8 @@ impl Core {
         words[displaced..=last].rotate_left(1);
         words.swap(last, first);
         words.truncate(last + 1);
-        self.promoted_page = Some(PromotedPage {
+        self.preserved_page = Some(PreservedPage {
+            number: 0,
             input: input.to_owned(),
             words,
             order: self.order.clone(),
@@ -254,7 +256,7 @@ impl Core {
 
     fn reset_ordering(&mut self) {
         self.order.clear();
-        self.promoted_page = None;
+        self.preserved_page = None;
         self.metadata = None;
         self.ordered_content = None;
         self.token = Arc::new(());
@@ -708,15 +710,15 @@ impl Engine {
         input: &str,
     ) -> Result<()> {
         let size = raw.candidates.len();
-        if raw.page == 0 && let Some(page) = &core.promoted_page {
-            if page.input == input && page.words.iter().eq(raw.candidates.iter().map(|c| &c.text)) {
+        if let Some(page) = &core.preserved_page && page.number == raw.page {
+            if page.words.iter().eq(raw.candidates.iter().map(|c| &c.text)) {
                 if ranker.is_some() {
                     core.order.clone_from(&page.order);
                 }
-                core.metadata = Self::input_ranking_metadata(core, 0, size, input.len())?;
+                core.metadata = Self::input_ranking_metadata(core, raw.page, size, input.len())?;
                 return Ok(());
             }
-            core.promoted_page = None;
+            core.preserved_page = None;
         }
         if let Some(ranker) = ranker
             && core.context_window != ContextWindow::Page
@@ -785,6 +787,9 @@ impl Engine {
             return Ok(());
         }
         let input = core.session.as_mut().unwrap().input()?;
+        if core.preserved_page.as_ref().is_some_and(|page| page.input != input) {
+            core.preserved_page = None;
+        }
         let has_custom_code = loaded_phrases.iter().any(|phrase| phrase.code == input);
         let at_start = core.session.as_mut().unwrap().input_caret()? == 0;
         core.order = (0..raw.candidates.len()).collect();
@@ -874,7 +879,7 @@ impl Engine {
     }
 
     fn restore_page(&self, state: &mut State, id: u64, shown: &Snapshot) -> Result<Option<usize>> {
-        if shown.page > 0 && state.sessions[&id].promoted_page.is_some() {
+        if shown.page > 0 && state.sessions[&id].preserved_page.as_ref().is_some_and(|page| page.number == 0) {
             self.update_ordering(state, id, true)?;
         }
         let session = state
@@ -1226,8 +1231,21 @@ impl InputSession {
     pub fn end_document_context(&self) -> Result<()> {
         let mut state = self.engine.lock()?;
         let core = state.sessions.get_mut(&self.id).unwrap();
+        let had_context = !core.preceding.is_empty();
         core.preceding.clear();
         core.context_window = ContextWindow::Page;
+        if had_context
+            && let Some(native) = &core.ordered_content
+            && core.preserved_page.as_ref().is_none_or(|page| page.number != native.page)
+            && core.order.iter().copied().ne(0..core.order.len())
+        {
+            core.preserved_page = Some(PreservedPage {
+                number: native.page,
+                input: core.session.as_mut().unwrap().input()?,
+                words: native.candidates.iter().map(|candidate| candidate.text.clone()).collect(),
+                order: core.order.clone(),
+            });
+        }
         Ok(())
     }
 
@@ -1243,7 +1261,7 @@ impl InputSession {
             return Ok(());
         }
         core.context_window = window;
-        core.promoted_page = None;
+        core.preserved_page = None;
         if prefix == core.preceding {
             return Ok(());
         }
