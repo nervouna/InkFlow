@@ -11,6 +11,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     }()
     private var modeModifierArmed: ShortcutBinding?
     private var selectionKeyCount: Int?
+    weak var rankingClient: AnyObject?
 
     nonisolated override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask(arrayLiteral: .keyDown, .keyUp, .flagsChanged).rawValue)
@@ -206,6 +207,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             }
             let entered = qualityClock.monotonic()
             let secureInput = secureInput()
+            validateRankingContext(client: callbackClient as? IMKTextInput, secure: secureInput)
             if let callbackEvent, callbackEvent.type == .flagsChanged {
                 associateQualityClient(callbackClient as? IMKTextInput)
                 engine?.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
@@ -240,8 +242,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             inputDiagnostics.engineAvailability(true)
             associateQualityClient(callbackClient as? IMKTextInput)
             engine.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
-            IFInputRankingContext.prepareForKey(engine, client: callbackClient as? IMKTextInput,
-                                                ownsMarkedText: ownsMarkedText, secureInput: self.secureInput)
+            if !secureInput { prepareRankingContext(engine, client: callbackClient as? IMKTextInput) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .context)
             let handled = engine.event(callbackEvent, capturedAt: entered)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .rime)
@@ -267,7 +268,9 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         MainActor.assumeIsolated {
             guard !voice.blocksRime, !ai.isAccepting, !updating, let text, let index = strings.firstIndex(of: text) else { return }
             let entered = qualityClock.monotonic()
-            associateQualityClient(client())
+            let activeClient = client()
+            validateRankingContext(client: activeClient, secure: secureInput())
+            associateQualityClient(activeClient)
             observeQualityVisibility(at: entered)
             engine?.select(index, trigger: .panel, ambiguousText: strings.filter { $0 == text }.count > 1,
                            capturedAt: entered)
@@ -279,9 +282,11 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let text = candidate?.string
         MainActor.assumeIsolated {
             guard !voice.blocksRime, !ai.isAccepting, !updating, let text, let index = strings.firstIndex(of: text) else { return }
+            let activeClient = client()
+            validateRankingContext(client: activeClient, secure: secureInput())
             observeQualityVisibility()
             engine?.highlight(index)
-            refresh(client())
+            refresh(activeClient)
         }
     }
 
@@ -296,6 +301,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             let entered = qualityClock.monotonic()
             ai.invalidate(.commit)
             let activeClient = (callbackClient as? IMKTextInput) ?? client()
+            validateRankingContext(client: activeClient, secure: secureInput())
             associateQualityClient(activeClient)
             observeQualityVisibility(at: entered)
             engine?.commit(capturedAt: entered)

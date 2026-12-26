@@ -1148,6 +1148,14 @@ impl InputSession {
         self.set_context(text, true)
     }
 
+    pub fn end_document_context(&self) -> Result<()> {
+        let mut state = self.engine.lock()?;
+        let core = state.sessions.get_mut(&self.id).unwrap();
+        core.preceding.clear();
+        core.document_context_window = false;
+        Ok(())
+    }
+
     fn set_context(&self, text: &str, document_window: bool) -> Result<()> {
         let graphemes: Vec<&str> = text.graphemes(true).collect();
         let start = graphemes.len().saturating_sub(CONTEXT_LIMIT);

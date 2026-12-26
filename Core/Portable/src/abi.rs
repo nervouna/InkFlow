@@ -640,6 +640,11 @@ pub unsafe extern "C" fn ifr_session_start_document_context(
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ifr_session_end_document_context(session: *const InputSession) -> Status {
+    guard(|| Ok(unsafe { reference(session, "session") }?.end_document_context()?))
+}
+
 unsafe fn owned_phrases(
     phrases: *const Phrase,
     phrase_count: usize,

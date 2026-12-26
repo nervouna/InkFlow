@@ -344,6 +344,14 @@ fn document_context_across_pages() {
     };
     assert_eq!(pages("非常感"), pages(""), "every candidate remains reachable exactly as often");
 
+    session.start_document_context("非常感").unwrap();
+    type_keys(&session, "xie");
+    let displayed = session.snapshot().unwrap();
+    session.end_document_context().unwrap();
+    assert_eq!(session.snapshot().unwrap(), displayed);
+    assert!(session.select(&displayed, 0).unwrap());
+    assert_eq!(session.take_commit().unwrap(), "谢");
+
     session.start_document_context("谢谢").unwrap();
     type_keys(&session, "nia");
     let shown = session.snapshot().unwrap();
