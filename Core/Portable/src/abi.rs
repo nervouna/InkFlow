@@ -641,6 +641,18 @@ pub unsafe extern "C" fn ifr_session_start_document_context(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ifr_session_start_document_context_preserving_first(
+    session: *const InputSession,
+    text: *const c_char,
+) -> Status {
+    guard(|| {
+        let session = unsafe { reference(session, "session") }?;
+        let text = unsafe { self::text(text, "text") }?;
+        Ok(session.start_document_context_preserving_first(text)?)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ifr_session_end_document_context(session: *const InputSession) -> Status {
     guard(|| Ok(unsafe { reference(session, "session") }?.end_document_context()?))
 }

@@ -163,6 +163,19 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContextWindow {
+    Page,
+    First,
+    Second,
+}
+
+struct PromotedPage {
+    input: String,
+    words: Vec<String>,
+    order: Vec<usize>,
+}
+
 struct Core {
     session: Option<Session>,
     lost: bool,
@@ -174,7 +187,8 @@ struct Core {
     buffered_commit: String,
     error: Option<ConfigurationError>,
     preceding: String,
-    document_context_window: bool,
+    context_window: ContextWindow,
+    promoted_page: Option<PromotedPage>,
     ordered_content: Option<crate::Snapshot>,
     order: Vec<usize>,
     metadata: Option<Vec<Metadata>>,
@@ -194,7 +208,8 @@ impl Core {
             buffered_commit: String::new(),
             error: None,
             preceding: String::new(),
-            document_context_window: false,
+            context_window: ContextWindow::Page,
+            promoted_page: None,
             ordered_content: None,
             order: Vec::new(),
             metadata: None,
@@ -204,8 +219,42 @@ impl Core {
     fn available(&self) -> bool {
         self.session.is_some() && !self.lost
     }
+    fn insert_second(
+        &mut self,
+        first: usize,
+        input: &str,
+        mut words: Vec<String>,
+        rows: &mut [Metadata],
+    ) -> Result<()> {
+        let session = self.session.as_mut().unwrap();
+        let displaced = self.order.pop().unwrap();
+        let last = self.order.len();
+        for index in displaced..last {
+            session.promote_context_candidate(index + 1, index)?;
+        }
+        session.promote_context_candidate(first, last)?;
+        rows[displaced..=last].rotate_left(1);
+        rows.swap(last, first);
+        for index in &mut self.order {
+            if *index > displaced {
+                *index -= 1;
+            }
+        }
+        self.order.insert(1, last);
+        words[displaced..=last].rotate_left(1);
+        words.swap(last, first);
+        words.truncate(last + 1);
+        self.promoted_page = Some(PromotedPage {
+            input: input.to_owned(),
+            words,
+            order: self.order.clone(),
+        });
+        Ok(())
+    }
+
     fn reset_ordering(&mut self) {
         self.order.clear();
+        self.promoted_page = None;
         self.metadata = None;
         self.ordered_content = None;
         self.token = Arc::new(());
@@ -659,8 +708,18 @@ impl Engine {
         input: &str,
     ) -> Result<()> {
         let size = raw.candidates.len();
+        if raw.page == 0 && let Some(page) = &core.promoted_page {
+            if page.input == input && page.words.iter().eq(raw.candidates.iter().map(|c| &c.text)) {
+                if ranker.is_some() {
+                    core.order.clone_from(&page.order);
+                }
+                core.metadata = Self::input_ranking_metadata(core, 0, size, input.len())?;
+                return Ok(());
+            }
+            core.promoted_page = None;
+        }
         if let Some(ranker) = ranker
-            && core.document_context_window
+            && core.context_window != ContextWindow::Page
             && raw.page == 0
             && !raw.last_page
             && (3..9).contains(&size)
@@ -674,6 +733,15 @@ impl Engine {
                 let order = ranker.order(&words, &core.preceding, Some(&rows), input);
                 let first = order[0];
                 let promote = first >= size && words[first].graphemes(true).all(crate::ranking::is_han);
+                if core.context_window == ContextWindow::Second {
+                    core.order = ranker.order(&words[..size], &core.preceding, Some(&rows[..size]), input);
+                    if promote {
+                        core.insert_second(first, input, words, &mut rows)?;
+                    }
+                    rows.truncate(size);
+                    core.metadata = Some(rows);
+                    return Ok(());
+                }
                 if promote {
                     core.session.as_mut().unwrap().promote_context_candidate(first, size - 1)?;
                     words[size - 1..=first].rotate_right(1);
@@ -806,6 +874,9 @@ impl Engine {
     }
 
     fn restore_page(&self, state: &mut State, id: u64, shown: &Snapshot) -> Result<Option<usize>> {
+        if shown.page > 0 && state.sessions[&id].promoted_page.is_some() {
+            self.update_ordering(state, id, true)?;
+        }
         let session = state
             .sessions
             .get_mut(&id)
@@ -1141,31 +1212,39 @@ impl InputSession {
     }
 
     pub fn set_preceding_text(&self, text: &str) -> Result<()> {
-        self.set_context(text, false)
+        self.set_context(text, ContextWindow::Page)
     }
 
     pub fn start_document_context(&self, text: &str) -> Result<()> {
-        self.set_context(text, true)
+        self.set_context(text, ContextWindow::First)
+    }
+
+    pub fn start_document_context_preserving_first(&self, text: &str) -> Result<()> {
+        self.set_context(text, ContextWindow::Second)
     }
 
     pub fn end_document_context(&self) -> Result<()> {
         let mut state = self.engine.lock()?;
         let core = state.sessions.get_mut(&self.id).unwrap();
         core.preceding.clear();
-        core.document_context_window = false;
+        core.context_window = ContextWindow::Page;
+        core.promoted_page = None;
         Ok(())
     }
 
-    fn set_context(&self, text: &str, document_window: bool) -> Result<()> {
+    fn set_context(&self, text: &str, window: ContextWindow) -> Result<()> {
         let graphemes: Vec<&str> = text.graphemes(true).collect();
         let start = graphemes.len().saturating_sub(CONTEXT_LIMIT);
         let prefix: String = graphemes[start..].concat();
         let mut state = self.engine.lock()?;
         let core = state.sessions.get_mut(&self.id).unwrap();
-        if document_window && core.ordered_content.as_ref().is_some_and(|page| !page.preedit.is_empty()) {
+        if window != ContextWindow::Page
+            && core.ordered_content.as_ref().is_some_and(|page| !page.preedit.is_empty())
+        {
             return Ok(());
         }
-        core.document_context_window = document_window;
+        core.context_window = window;
+        core.promoted_page = None;
         if prefix == core.preceding {
             return Ok(());
         }

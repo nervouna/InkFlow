@@ -343,6 +343,12 @@ package final class IFEngine {
         if ifr_session_start_document_context(session, prefix) == ifrOK { precedingText = prefix }
     }
 
+    package func startDocumentContextPreservingFirst(_ text: String) {
+        guard available, orderedContent.preedit.isEmpty else { return }
+        let prefix = String(text.suffix(IFContextRanker.contextLimit))
+        if ifr_session_start_document_context_preserving_first(session, prefix) == ifrOK { precedingText = prefix }
+    }
+
     package func endDocumentContext() {
         guard !precedingText.isEmpty else { return }
         precedingText = ""

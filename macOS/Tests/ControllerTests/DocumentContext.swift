@@ -53,30 +53,85 @@ extension ControllerTests {
 
         for count in [5, 3, 9] {
             settings.candidateCount = count
+            legacy.setCandidateCount(count)
+            legacy.setPrecedingText(prefix)
+            type(legacy, "xie")
+            var expected = legacy.snapshot().candidates
+            legacy.clear()
+            if count < 9 {
+                check(!expected.contains("谢"))
+                expected.removeLast()
+                expected.insert("谢", at: 1)
+            }
             let ranked = pages(after: prefix)
-            check(ranked.first == "谢", "Expected 谢 first with \(count) candidates, got \(ranked.prefix(count))")
+            check(Array(ranked.prefix(count)) == expected,
+                  "Expected \(expected) with \(count) candidates, got \(ranked.prefix(count))")
             check(client.requests == [NSRange(location: 0, length: 3)])
             let plain = pages(after: "")
             check(plain.sorted() == ranked.sorted(), "Every candidate stays reachable exactly as often")
             check(client.requests.isEmpty)
             if count == 5 { check(Array(plain.prefix(count)) == oldPage) }
         }
+        settings.candidateCount = 3
+        legacy.setCandidateCount(3)
+        legacy.setPrecedingText("便")
+        type(legacy, "xie")
+        check(legacy.snapshot().candidates == ["鞋", "写", "些"])
+        legacy.clear()
+        let lastSlot = pages(after: "便")
+        check(Array(lastSlot.prefix(3)) == ["鞋", "血", "写"], "Keep the old leader from native slot three")
+        check(lastSlot.sorted() == pages(after: "").sorted())
+
         settings.candidateCount = 5
+        legacy.setCandidateCount(5)
+        legacy.startDocumentContext(prefix)
+        type(legacy, "xie")
+        check(legacy.snapshot().candidates.first == "谢", "The explicit first-place API stays available")
+        legacy.clear()
         compose("xie", after: "完全无关")
         check(engine.snapshot().candidates == oldPage)
         key(53)
+        for action in ["forget", "end", "home", "page"] {
+            compose("xie", after: prefix)
+            let original = engine.snapshot().candidates
+            if action == "forget" || action == "page" {
+                key(121)
+                if action == "forget" {
+                    controller.candidateSelectionChanged(NSAttributedString(string: "斜"))
+                    check(engine.snapshot().candidates[engine.snapshot().highlight] == "斜")
+                    check(controller.handle(keyEvent(51, "\u{8}", .shift), client: client))
+                    check(engine.snapshot().page == 1)
+                }
+                key(116)
+                check(engine.snapshot().candidates == original, "\(action) return \(engine.snapshot())")
+            }
+            if action == "home" {
+                key(115)
+                check(engine.snapshot().cursor == 0)
+            }
+            key(119)
+            check(engine.snapshot().candidates == original && engine.snapshot().cursor == 3,
+                  "\(action) End at the existing caret must preserve the same page: \(engine.snapshot())")
+            key(49, " ")
+            check(client.document == prefix + "写")
+            engine.key(0xff08)
+        }
         compose("xie", after: "螃")
-        check(engine.snapshot().candidates.first == "蟹")
+        check(engine.snapshot().candidates.prefix(2) == ["写", "蟹"])
         key(53)
         for (context, input, expected) in [("准备午", "can", "餐"), ("最新软", "jian", "件")] {
             compose(input, after: context)
+            legacy.setPrecedingText(context)
+            type(legacy, input)
             check(engine.snapshot().candidates.first == expected)
+            check(engine.snapshot().candidates == legacy.snapshot().candidates)
+            legacy.clear()
             key(53)
         }
 
         for mode in ["secure", "missing", "secure-during-read"] {
             compose("xie", after: prefix)
-            check(engine.snapshot().candidates.first == "谢")
+            check(engine.snapshot().candidates.prefix(2) == ["写", "谢"])
             key(53)
             let other = RecordingClient(document: prefix)
             other.contextAvailable = mode != "missing"
@@ -109,9 +164,18 @@ extension ControllerTests {
         compose("xie", after: prefix)
         controller.secureInput = { true }
         controller.candidateSelectionChanged(NSAttributedString(string: "谢"))
-        check(engine.qualitySnapshot().precedingContext.isEmpty && engine.snapshot().candidates.first == "谢")
+        check(engine.qualitySnapshot().precedingContext.isEmpty)
+        check(engine.snapshot().candidates.prefix(2) == ["写", "谢"] && engine.snapshot().highlight == 1)
         key(53)
         controller.secureInput = { false }
+
+        compose("x", after: prefix)
+        client.testClientID = nil
+        controller.activateServer(client)
+        key(0, "i")
+        key(0, "e")
+        check(engine.snapshot().candidates == oldPage && engine.qualitySnapshot().precedingContext.isEmpty)
+        key(53)
 
         weak var previous: RecordingClient?
         autoreleasepool {
@@ -127,8 +191,9 @@ extension ControllerTests {
 
         compose("xie", after: prefix)
         let destination = RecordingClient(document: "")
-        check(controller.handle(keyEvent(18, "1"), client: destination))
+        check(controller.handle(keyEvent(19, "2"), client: destination))
         check(destination.document == "谢", "Changing the client cannot remap a displayed number")
+        engine.key(0xff08)
 
         compose("nia", after: "谢谢")
         check(engine.snapshot().candidates.first == "你啊")
@@ -144,7 +209,8 @@ extension ControllerTests {
         check(engine.snapshot().preedit.isEmpty, "Escape from mixed input: \(engine.snapshot())")
         for action in ["return", "secure-before-space", "space", "digit", "arrow", "panel"] {
             compose("xie", after: prefix)
-            check(engine.snapshot().candidates.first == "谢" && engine.snapshot().highlight == 0)
+            check(engine.snapshot().candidates.prefix(2) == ["写", "谢"] && engine.snapshot().highlight == 0,
+                  "\(action) requires a fresh candidate list, got \(engine.snapshot())")
             client.mutations.removeAll()
             switch action {
             case "return": key(36, "\r")
@@ -153,19 +219,23 @@ extension ControllerTests {
                 key(49, " ")
                 controller.secureInput = { false }
             case "space": key(49, " ")
-            case "digit": key(18, "1")
+            case "digit": key(19, "2")
             case "arrow":
                 key(125)
                 check(engine.snapshot().highlight == 1)
-                key(126)
                 key(49, " ")
             default: controller.candidateSelected(NSAttributedString(string: "谢"))
             }
-            let expected = action == "return" ? "xie" : "谢"
+            let expected = switch action {
+            case "space", "secure-before-space": "写"
+            case "return": "xie"
+            default: "谢"
+            }
             let insertions = client.mutations.filter { $0.hasPrefix("insert:") }
             check(client.document == prefix + expected && insertions == ["insert:" + expected],
                   "\(action) document \(client.document ?? "") mutations \(client.mutations)")
             check(client.requests.count == 1)
+            engine.key(0xff08)
         }
 
         let phrase = try settings.saveCustomPhrase(code: "xie", text: "自定义短语")
@@ -174,6 +244,6 @@ extension ControllerTests {
         key(49, " ")
         check(client.document == prefix + phrase.text)
         try settings.deleteCustomPhrase(id: phrase.id)
-        print("PASS controller document context: 谢 moves from 6 to 1, 3/5/9 paging, isolation and selection")
+        print("PASS controller document context: 写 stays first, 谢 moves from 6 to 2, 3/5/9 paging and isolation")
     }
 }

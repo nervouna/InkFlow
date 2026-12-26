@@ -12,6 +12,6 @@ extension InkFlowInputController {
         guard engine.snapshot().preedit.isEmpty else { return }
         rankingClient = client as AnyObject?
         let prefix = IFPrecedingText.read(from: client, ownsMarkedText: ownsMarkedText, secureInput: secureInput)
-        engine.startDocumentContext(prefix)
+        engine.startDocumentContextPreservingFirst(prefix)
     }
 }
