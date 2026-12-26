@@ -59,6 +59,7 @@ struct ControllerTests {
         try IFEngine.start(shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFStubHeadlessControllerFramework()
         contextReading()
+        closingParentheses(settings: isolated.settings)
         runCases(settings: isolated.settings)
         inputSettings(settings: isolated.settings)
         leftShiftSwitching(settings: isolated.settings)
