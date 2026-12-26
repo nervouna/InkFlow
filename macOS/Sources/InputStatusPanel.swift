@@ -23,7 +23,7 @@ private final class InputStatusWindow: NSPanel {
 }
 
 @MainActor
-final class InputStatusPanel {
+final class InputStatusPanel: InputStatusDisplaying {
     private let panel: InputStatusWindow
     private let label: NSTextField
     private let voice = VoiceActivityView()
@@ -63,13 +63,13 @@ final class InputStatusPanel {
         panel.contentView = background
     }
 
-    func show(_ status: InputStatus, above caretRect: NSRect,
-              screens: [NSRect] = NSScreen.screens.map(\.visibleFrame)) {
+    func show(_ status: InputStatus, above caretRect: NSRect) {
         let activity = status.activity
         label.isHidden = activity != nil
         label.stringValue = status.title
         panel.setAccessibilityValue(status.title)
         let size = InputStatusLayout.panelSize(for: activity == nil ? label.fittingSize : VoiceActivityView.size)
+        let screens = NSScreen.screens.map(\.visibleFrame)
         guard let frame = Self.position(caretRect: caretRect, panelSize: size, screens: screens) else {
             hide()
             return

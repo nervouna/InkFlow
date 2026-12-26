@@ -102,6 +102,7 @@ struct VoiceControllerTests {
         await earlyRelease()
         await polishingActivity()
         await cancelledActivity()
+        await activityInterleavings()
         await recordedVoiceChords()
         await recordedVoiceChordCancellation()
         await holdChordRelease()

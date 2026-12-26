@@ -1,9 +1,96 @@
 import AVFoundation
 import Foundation
+import InputMethodKit
 @testable import InkFlowCore
 import InkFlowTestSupport
 
+extension VoiceStatus: InputStatusDisplaying {
+    func show(_ status: InputStatus, above caretRect: NSRect) {
+        present(status, client: nil, characterIndex: 0)
+    }
+
+    func showPolishingIfVisible() -> Bool {
+        guard visible?.activity != nil else { return false }
+        present(.voiceCorrecting, client: nil, characterIndex: 0)
+        return true
+    }
+}
+
+@MainActor
+private final class CancellingCandidates: CandidatePresentation {
+    var candidatesVisible: Bool { false }
+    var onHide: (() -> Void)?
+    func refreshCandidates(_ candidates: [String], highlight: Int) {}
+    func hideCandidates() { onHide?() }
+}
+
 extension VoiceControllerTests {
+    @MainActor static func activityInterleavings() async {
+        for pending in [false, true] {
+            let h = VoiceHarness()
+            defer { h.close() }
+            h.controller.statusPresentation = NativeInputStatusPresentation(panel: h.status)
+            h.settings.voicePolishEnabled = pending
+            h.controller.voice.correctionOverride = { text, _ in
+                try await Task.sleep(for: .seconds(30))
+                return text
+            }
+            await h.start()
+            let callbacks = h.fake.callbacks!
+            if pending {
+                callbacks.onFinal("待处理")
+                h.toggle()
+            }
+            let activity = h.status.visible
+            check(activity == (pending ? .voiceCorrecting : .voiceRecordingToggle(callbacks.meter)))
+            let original = h.controller.engine!.requestedASCIIMode
+            for flags: NSEvent.ModifierFlags in [.shift, []] {
+                check(h.controller.handle(modifierEvent(56, flags), client: h.client))
+            }
+            check(h.controller.engine!.requestedASCIIMode != original && h.controller.voice.isActive)
+            check(h.status.visible == activity, "Left Shift must preserve the active voice display")
+            h.key(53, [])
+            for flags: NSEvent.ModifierFlags in [.shift, []] {
+                check(h.controller.handle(modifierEvent(56, flags), client: h.client))
+            }
+            check(h.status.visible == (original ? .english : .chinese))
+        }
+
+        do {
+            let h = VoiceHarness()
+            defer { h.close() }
+            h.settings.voicePolishEnabled = true
+            h.controller.statusPresentation = NativeInputStatusPresentation(panel: h.status)
+            await h.start()
+            let old = h.fake.callbacks!
+            h.toggle()
+            h.client.onAttributes = {
+                h.client.onAttributes = nil
+                h.key(53, [])
+                h.toggle()
+            }
+            old.onFinal("尾段")
+            for _ in 0..<20 where h.fake.starts < 2 { await Task.yield() }
+            check(h.fake.starts == 2 && h.controller.voice.isActive)
+            check(h.status.visible == .voiceRecordingToggle(h.fake.callbacks!.meter))
+            check(!h.status.values.contains(.voiceCorrecting), "Old lookup cannot displace the replacement")
+        }
+
+        do {
+            let h = VoiceHarness()
+            defer { h.close() }
+            let candidates = CancellingCandidates()
+            h.controller.candidatePresentation = candidates
+            candidates.onHide = {
+                candidates.onHide = nil
+                h.controller.voice.cancel(.escape)
+            }
+            h.toggle()
+            check(!h.controller.voice.isActive && h.fake.starts == 0)
+            check(h.status.values.isEmpty && h.status.visible == nil, "Cancel during startup must leave no meter")
+        }
+    }
+
     @MainActor static func cancelledActivity() async {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
         let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 128)!

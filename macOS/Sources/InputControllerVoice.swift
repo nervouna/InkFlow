@@ -346,7 +346,9 @@ final class IFInputControllerVoice {
         let id = model.start(continuous: !held)
         token = id
         controller.ai.invalidate(.commit)
+        guard token == id, epoch == expected else { return }
         controller.candidatePresentation?.hideCandidates()
+        guard token == id, epoch == expected else { return }
         let meter = VoiceLevelMeter()
         show(held ? .voiceRecordingHold(meter) : .voiceRecordingToggle(meter))
         guard token == id, epoch == expected else { return }
@@ -490,6 +492,7 @@ final class IFInputControllerVoice {
         case .cancelled: cancel(.deactivated)
         case .failed:
             cancel(.recognition)
+            guard epoch == expected &+ 1 else { return }
             show(.voiceFailed)
         case .completed(let fallback):
             emitEffectiveness(.init(source: .voiceSession, event: .finalized))
@@ -763,8 +766,8 @@ final class IFInputControllerVoice {
 
     private func show(_ status: InputStatus, client: IMKTextInput? = nil) {
         let expected = epoch
-        controller?.statusPresentation?.present(status, client: client ?? target?.client ?? controller?.client(),
-                                                characterIndex: 0)
-        if epoch != expected { controller?.statusPresentation?.hide() }
+        let recipient = client ?? target?.client ?? controller?.client()
+        guard epoch == expected else { return }
+        controller?.statusPresentation?.present(status, client: recipient, characterIndex: 0)
     }
 }

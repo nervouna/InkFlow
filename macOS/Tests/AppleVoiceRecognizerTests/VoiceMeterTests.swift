@@ -13,6 +13,7 @@ extension AppleVoiceRecognizerTests {
     }
 
     @MainActor static func voiceMeter(_ meter: VoiceLevelMeter, stoppedTap: (AVAudioPCMBuffer, AVAudioTime) -> Void) {
+        microphoneFormats()
         stoppedTap(pcm(1), AVAudioTime(sampleTime: 4800, atRate: 48000))
         check(meter.takeLevel() == nil, "A late tap cannot publish after finish")
         for invalid: Float in [.nan, .infinity, -.infinity] {
@@ -76,5 +77,37 @@ extension AppleVoiceRecognizerTests {
             check(status.activity == nil && !status.title.isEmpty)
         }
         print("PASS voice meter: synthetic levels, coalescing, session isolation, motion and accessibility")
+    }
+
+    @MainActor private static func microphoneFormats() {
+        let meter = VoiceLevelMeter()
+        let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_MPEG_3_0_A)!
+        for format in [AVAudioCommonFormat.pcmFormatFloat32, .pcmFormatFloat64, .pcmFormatInt16, .pcmFormatInt32] {
+            for interleaved in [false, true] {
+                let pcm = AVAudioFormat(commonFormat: format, sampleRate: 48000,
+                                        interleaved: interleaved, channelLayout: layout)
+                let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 8192)!
+                buffer.frameLength = buffer.frameCapacity
+                for plane in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+                    memset(plane.mData!, 0, Int(plane.mDataByteSize))
+                }
+                let step = buffer.stride
+                for frame in 0..<Int(buffer.frameLength) {
+                    switch format {
+                    case .pcmFormatInt16: buffer.int16ChannelData![2][frame * step] = 16384
+                    case .pcmFormatInt32: buffer.int32ChannelData![2][frame * step] = 1_073_741_824
+                    case .pcmFormatFloat32: buffer.floatChannelData![2][frame * step] = 0.5
+                    case .pcmFormatFloat64:
+                        let planes = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+                        let plane = planes[interleaved ? 0 : 2]
+                        let values = plane.mData!.assumingMemoryBound(to: Double.self)
+                        values[frame * step + (interleaved ? 2 : 0)] = 0.5
+                    default: preconditionFailure()
+                    }
+                }
+                meter.record(buffer)
+                check((meter.takeLevel() ?? 0) > 0, "The third channel carries the only signal in \(format)")
+            }
+        }
     }
 }

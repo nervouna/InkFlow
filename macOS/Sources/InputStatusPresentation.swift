@@ -43,24 +43,45 @@ protocol InputStatusPresenting: AnyObject {
 }
 
 @MainActor
+protocol InputStatusDisplaying: AnyObject {
+    func show(_ status: InputStatus, above caretRect: NSRect)
+    func showPolishingIfVisible() -> Bool
+    func hide()
+}
+
+@MainActor
 final class NativeInputStatusPresentation: InputStatusPresenting {
-    private var panel: InputStatusPanel?
+    private var panel: (any InputStatusDisplaying)?
+    private var showingActivity = false
+    private var revision = 0
+
+    init(panel: (any InputStatusDisplaying)? = nil) { self.panel = panel }
 
     func present(_ status: InputStatus, client: IMKTextInput?, characterIndex: Int) {
+        guard !showingActivity || status.activity != nil else { return }
+        revision &+= 1
+        let request = revision
+        showingActivity = status.activity != nil
         guard let client else {
-            panel?.hide()
+            hide()
             return
         }
         if status == .voiceCorrecting, panel?.showPolishingIfVisible() == true { return }
-        guard let caretRect = Self.caretRect(for: client, characterIndex: characterIndex) else {
-            panel?.hide()
+        let caretRect = Self.caretRect(for: client, characterIndex: characterIndex)
+        guard revision == request else { return }
+        guard let caretRect else {
+            hide()
             return
         }
         if panel == nil { panel = InputStatusPanel() }
         panel?.show(status, above: caretRect)
     }
 
-    func hide() { panel?.hide() }
+    func hide() {
+        revision &+= 1
+        showingActivity = false
+        panel?.hide()
+    }
 
     static func caretRect(for client: IMKTextInput, characterIndex: Int) -> NSRect? {
         guard characterIndex >= 0 else { return nil }
