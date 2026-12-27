@@ -11,9 +11,10 @@ extension ControllerTests {
         let delete = keyEvent(51, "\u{7f}", .option)
         let repeated = keyEvent(51, "\u{7f}", .option, repeated: true)
 
-        func session(_ text: String, store: QualityStore? = nil) -> (InkFlowInputController, RecordingClient) {
-            let client = RecordingClient(document: "A😀B")
-            client.selection = NSRange(location: 3, length: 0)
+        func session(_ text: String, store: QualityStore? = nil,
+                     empty: Bool = false) -> (InkFlowInputController, RecordingClient) {
+            let client = RecordingClient(document: empty ? "" : "A😀B")
+            if !empty { client.selection = NSRange(location: 3, length: 0) }
             let controller = InkFlowInputController(server: nil, delegate: nil, client: client, settings: settings,
                 settingsWindow: IFSettingsWindowController(settings: settings),
                 qualityStore: store, secureInput: { false })!
@@ -30,6 +31,112 @@ extension ControllerTests {
             check(client.selection == NSRange(location: 3 + state.cursor, length: 0))
             check((controller.candidates(nil) as? [String]) == state.candidates)
         }
+
+        let noText = NSRange(location: 0, length: 0)
+        for empty in [true, false] {
+            let (controller, client) = session("nihao", empty: empty)
+            let mark = client.mark
+            client.reportedSelection = mark
+            client.substringResponse = { range in
+                check(range == mark)
+                return (nil, noText)
+            }
+            check(controller.handle(delete, client: client))
+            check(controller.engine!.snapshot().preedit == "ni", "IMK omitted the selected composition at \(mark)")
+            check(client.document == (empty ? "ni" : "A😀niB") && client.insertions.isEmpty)
+        }
+        for mode in ["partial", "unknown", "empty", "moved", "secure", "reentry", "switch", "reactivated"] {
+            let (controller, client) = session("nihao")
+            let previous = client.mutations
+            client.reportedSelection = client.mark
+            if mode == "reactivated" { controller.activateServer(client) }
+            client.substringResponse = { range in
+                switch mode {
+                case "partial": return (nil, NSRange(location: range.location, length: 1))
+                case "unknown": return (nil, NSRange(location: NSNotFound, length: 0))
+                case "empty": return ("", noText)
+                case "moved": client.mark.location += 1
+                case "secure": controller.secureInput = { true }
+                case "reentry": controller.activateServer(client)
+                case "switch":
+                    let other = RecordingClient(document: "other")
+                    _ = controller.handle(modifierEvent(58, .option), client: other)
+                    check(other.mutations.isEmpty)
+                default: break
+                }
+                return (nil, noText)
+            }
+            check(controller.handle(delete, client: client))
+            client.substringResponse = nil
+            check(client.mutations == previous && client.insertions.isEmpty, mode)
+            check(controller.engine!.qualitySnapshot().rawInput == "nihao")
+        }
+        print("PASS IMK omitted composition: stable selected mark only, with and without surrounding text")
+
+        do {
+            let (controller, client) = session("nihao")
+            let other = RecordingClient(document: "other")
+            check(controller.handle(delete, client: other))
+            check(controller.handle(repeated, client: other))
+            check(other.mutations.isEmpty)
+            expect(controller, client, "nihao")
+            let reads = client.requests.count
+            client.reportedSelection = client.mark
+            check(controller.handle(delete, client: client))
+            check(client.requests.count == reads + 1 && client.requests.last == client.reportedSelection)
+            expect(controller, client, "ni")
+            client.reportedSelection = client.mark
+            check(controller.handle(repeated, client: client))
+            expect(controller, client, "")
+            let mutations = client.mutations
+            check(controller.handle(repeated, client: client))
+            check(client.mutations == mutations && client.document == "A😀B")
+        }
+        do {
+            let (controller, client) = session("nihaoma")
+            check(controller.handle(keyEvent(123, ""), client: client))
+            client.reportedSelection = client.mark
+            check(controller.handle(delete, client: client))
+            expect(controller, client, "nima", caret: 2)
+        }
+        for mode in ["partial", "unavailable", "foreign", "replaced", "unreadable", "moved", "secure",
+                     "reentry", "adjusted"] {
+            let (controller, client) = session("nihao")
+            let previous = client.mutations
+            let reads = client.requests.count
+            client.reportedSelection = client.mark
+            switch mode {
+            case "partial": client.reportedSelection?.length -= 1
+            case "unavailable": client.reportedSelection = NSRange(location: NSNotFound, length: NSNotFound)
+            case "foreign": client.document = "A😀abcdefB"
+            case "replaced":
+                client.testBundleIdentifierProvider = {
+                    client.testBundleIdentifierProvider = nil
+                    client.document = "A😀abcdefB"
+                    return client.testBundleID
+                }
+            case "unreadable": client.contextAvailable = false
+            case "secure": controller.secureInput = { true }
+            case "adjusted":
+                client.substringResponse = { _ in ("ni hao", NSRange(location: 0, length: 6)) }
+            default:
+                client.substringResponse = { range in
+                    if mode == "moved" {
+                        client.reportedSelection = client.selection
+                    } else {
+                        controller.activateServer(client)
+                    }
+                    return ("ni hao", range)
+                }
+            }
+            let expected = mode == "replaced" ? "A😀abcdefB" : client.document
+            check(controller.handle(delete, client: client))
+            client.substringResponse = nil
+            check(client.document == expected && client.mutations == previous && client.insertions.isEmpty, mode)
+            check(controller.engine!.qualitySnapshot().rawInput == "nihao")
+            if mode == "secure" { check(client.requests.count == reads) }
+        }
+        print("PASS IMK selected preedit: caret, held delete, foreign mark, secure input and callback changes")
 
         do {
             let (controller, client) = session("nihao")
