@@ -4,4 +4,5 @@
 
 void IFApplyCandidateFont(IMKCandidates * _Nonnull panel, double size);
 void IFApplyMinimumVerticalWidth(IMKCandidates * _Nonnull panel);
+NSWindow * _Nullable IFCandidateWindow(IMKCandidates * _Nonnull panel);
 #endif

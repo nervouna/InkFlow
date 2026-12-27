@@ -133,7 +133,14 @@ package final class RecordingClient: NSObject, @preconcurrency IMKTextInput {
         if let testBundleIdentifierProvider { return testBundleIdentifierProvider() }
         return testBundleID
     }
-    package func windowLevel() -> CGWindowLevel { 0 }
+    package var reportedWindowLevel: CGWindowLevel = 0
+    package var onWindowLevel: (() -> Void)?
+    package private(set) var windowLevelReads = 0
+    package func windowLevel() -> CGWindowLevel {
+        windowLevelReads += 1
+        onWindowLevel?()
+        return reportedWindowLevel
+    }
     package func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
     package func uniqueClientIdentifierString() -> String! {
         uniqueIdentifierReads += 1
