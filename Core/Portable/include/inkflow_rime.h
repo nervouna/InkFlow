@@ -132,6 +132,8 @@ void ifr_string_free(char* string);
 
 IFRStatus ifr_session_set_preceding_text(const IFRSession* session, const char* text);
 IFRStatus ifr_session_start_document_context(const IFRSession* session, const char* text);
+IFRStatus ifr_session_start_document_context_preserving_first(const IFRSession* session, const char* text);
+IFRStatus ifr_session_end_document_context(const IFRSession* session);
 IFRStatus ifr_session_set_configuration(const IFRSession* session, size_t candidate_count,
                                         const IFRPhrase* phrases, size_t phrase_count,
                                         const uint32_t* options);

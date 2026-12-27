@@ -337,6 +337,24 @@ package final class IFEngine {
         setConfiguration(candidateCount: count, customPhrases: Self.requestedPhrases, inputPreferences: requestedInput)
     }
 
+    package func startDocumentContext(_ text: String) {
+        guard available, orderedContent.preedit.isEmpty else { return }
+        let prefix = String(text.suffix(IFContextRanker.contextLimit))
+        if ifr_session_start_document_context(session, prefix) == ifrOK { precedingText = prefix }
+    }
+
+    package func startDocumentContextPreservingFirst(_ text: String) {
+        guard available, orderedContent.preedit.isEmpty else { return }
+        let prefix = String(text.suffix(IFContextRanker.contextLimit))
+        if ifr_session_start_document_context_preserving_first(session, prefix) == ifrOK { precedingText = prefix }
+    }
+
+    package func endDocumentContext() {
+        guard !precedingText.isEmpty else { return }
+        precedingText = ""
+        if available { _ = ifr_session_end_document_context(session) }
+    }
+
     package func setPrecedingText(_ text: String) {
         let prefix = String(text.suffix(IFContextRanker.contextLimit))
         if available { _ = ifr_session_set_preceding_text(session, prefix) }

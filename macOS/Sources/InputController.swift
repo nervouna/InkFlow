@@ -256,6 +256,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
 
     nonisolated override func activateServer(_ sender: Any!) {
         MainActor.assumeIsolated {
+            engine?.endDocumentContext()
             inputDiagnostics.beginActivation()
             voice.controllerActivated()
         }
