@@ -1,0 +1,108 @@
+name: P95 observations
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/p95.yml'
+      - 'scripts/p95.py'
+      - 'scripts/tests/test_p95.py'
+      - 'Core/Portable/src/**'
+      - 'Core/Portable/native/**'
+      - 'Core/Portable/Cargo.*'
+      - 'Core/Portable/dictionary/src/**'
+      - 'Core/Portable/dictionary/Cargo.*'
+      - 'Core/Portable/build*'
+      - 'Core/Portable/native-sources.lock.json'
+      - 'Core/Portable/prepare-resources.sh'
+      - 'Core/Portable/performance.sh'
+      - 'Core/Fixtures/QualityBaseline/**'
+      - 'Core/Data/**'
+      - 'Core/config/**'
+      - 'Core/scripts/**'
+      - 'Core/Sources/InkFlowRime*/**'
+      - 'Core/Sources/InkFlowPortable/**'
+      - 'Core/Sources/InkFlowDictionary/**'
+      - 'Core/Sources/InkFlowDomain/CandidateRanking.swift'
+      - 'Core/Sources/InkFlowDomain/InputPreferences.swift'
+      - 'Core/Sources/InkFlowDomain/CustomPhrase.swift'
+      - 'schemas/**'
+      - '.cargo/**'
+      - 'macOS/Info.plist'
+      - 'rust-toolchain.toml'
+      - 'macOS/Sources/InputController.swift'
+      - 'macOS/Sources/InputControllerCore.swift'
+      - 'macOS/Sources/InputControllerAI.swift'
+      - 'macOS/Sources/InputRankingContext.swift'
+      - 'macOS/Sources/Candidate*.swift'
+      - 'macOS/Sources/Context.swift'
+      - 'macOS/Sources/EngineEvent.swift'
+      - 'macOS/Sources/KeyboardShortcuts.swift'
+      - 'macOS/Sources/NativeCandidates.*'
+      - 'macOS/Sources/PairedPunctuation.swift'
+      - '!**.md'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    name: Engine P95 (observation only)
+    runs-on: macos-26
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install CMake and Ninja
+        run: |
+          pipx install cmake==3.31.6
+          pipx install ninja==1.11.1.4
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/portable
+            !build/portable/resources.*
+          key: portable-${{ runner.os }}-macos-26-${{ hashFiles('Core/Portable/native-sources.lock.json', 'Core/Portable/build-native.py', 'Core/Portable/native/**', 'Core/Portable/Cargo.lock', 'rust-toolchain.toml', 'macOS/Info.plist') }}
+          restore-keys: portable-${{ runner.os }}-macos-26-
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/deps
+            build/dictionary-sources
+            build/rime-cache
+          key: portable-inputs-${{ hashFiles('Core/scripts/**', 'Core/config/**', 'Core/Data/**', 'Core/Portable/dictionary/**', 'schemas/**') }}
+          restore-keys: portable-inputs-
+      - name: Compare fixed and current baselines
+        timeout-minutes: 50
+        run: |
+          args=(--head "$HEAD_SHA")
+          if [[ -n "$BASE_SHA" ]]; then
+            args+=(--base "$BASE_SHA")
+          fi
+          if [[ -z "$BASE_SHA" ]] || ! git diff --quiet "$BASE_SHA...$HEAD_SHA" -- \
+            scripts/p95.py scripts/tests/test_p95.py .github/workflows/p95.yml; then
+            args+=(--full)
+          fi
+          python3 scripts/p95.py "${args[@]}"
+      - name: Record setup or measurement failure
+        if: always() && failure()
+        run: |
+          mkdir -p build
+          jq -n '{shadow: true, verdict: "error", error: "workflow", run: env.GITHUB_RUN_ID,
+            attempt: env.GITHUB_RUN_ATTEMPT, pr: env.PR_NUMBER, base: env.BASE_SHA, candidate: env.HEAD_SHA}' > build/p95.json
+          echo 'P95 observation unavailable' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: p95-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/p95.json
+          retention-days: 45

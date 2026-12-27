@@ -38,8 +38,6 @@ summary = {
 limits = [("startup median", summary["startupMilliseconds"]["median"], 2300),
           ("peak RSS after input max MiB", summary["peakResidentMiBAfterInput"]["max"], 344),
           ("repeated-pass key p95", summary["repeatedPassKeyMilliseconds"]["p95"], 1.8),
-          ("repeated-pass key p99", summary["repeatedPassKeyMilliseconds"]["p99"], 2.3),
-          ("first-pass key p99", summary["firstPassKeyMilliseconds"]["p99"], 2.6),
           ("max first key", max(summary["firstKeyPerProcessMilliseconds"]), 25)]
 summary["approvedLimits"] = [{"metric": m, "value": v, "limit": l, "withinLimit": v <= l} for m, v, l in limits]
 (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

@@ -76,6 +76,8 @@ jobs:
         run: python3 -B scripts/tests/test_docs_lint.py
       - name: Test style lint
         run: 'build/comment-lint/bin/python -B scripts/tests/test_style_lint.py'
+      - name: Test P95 observations
+        run: python3 -B scripts/tests/test_p95.py
       - name: Test PR body check
         run: bash scripts/tests/test_pr_body_check.sh
       - name: Require an issue reference in the PR body
