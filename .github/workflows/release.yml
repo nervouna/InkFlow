@@ -29,9 +29,15 @@ defaults:
     shell: bash
 
 jobs:
+  p95:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/p95.yml
   release:
     name: Release
-    if: github.ref == 'refs/heads/main'
+    needs: p95
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: macos-26
     environment: release
     timeout-minutes: 330

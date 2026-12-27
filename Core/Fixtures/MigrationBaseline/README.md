@@ -27,15 +27,15 @@ Review first-pass and repeated-pass distributions separately.
 
 ## Approved review limits
 
-Approved for #33 as regression-review thresholds for this headless protocol.
+Approved for #33 as regression-review thresholds for this headless protocol. Since #414 the first-pass
+and repeated-pass p99 values are observations only. The P95 trial compares the candidate with both the
+#411 merge and the PR base on one runner. Its verdict is advisory.
 
 | Metric | Approved limit |
 | --- | ---: |
 | Median startup across five processes | 2,300 ms |
 | Maximum peak RSS after input across five processes | 344 MiB |
 | Repeated-pass key p95 | 1.8 ms |
-| Repeated-pass key p99 | 2.3 ms |
-| First-pass key p99 | 2.6 ms |
 | Maximum first-key latency across five processes | 25 ms |
 
 A breach calls for a focused repeat on the same machine. Also investigate new stalls that percentiles hide. The measurement protocol reports; it does not fail on thresholds.
