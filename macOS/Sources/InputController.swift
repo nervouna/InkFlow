@@ -8,6 +8,7 @@ import InkFlowNative
 class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     var engine: IFEngine?
     var panel: IMKCandidates?
+    let candidateLevels = CandidateWindowLevels()
     var strings: [String] = []
     var updating = false
     var ownsMarkedText = false
@@ -75,7 +76,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
             panel?.setDismissesAutomatically(false)
             if let panel {
                 NativeCandidateLifetime.retainLatest(panel, server: server)
-                candidatePresentation = NativeCandidatePresentation(panel: panel)
+                candidatePresentation = NativeCandidatePresentation(panel: panel, levels: candidateLevels)
                 aiPresentation = ai.makePresentation(panel)
             }
         }
@@ -103,6 +104,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
         statusPresentation?.hide()
         thunderPresentation?.hide()
         panel?.hide()
+        candidateLevels.reset()
         panel?.setCandidateData([])
         candidatePresentation = nil
         aiPresentation = nil
@@ -257,15 +259,27 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     }
 
     nonisolated override func activateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
+        nonisolated(unsafe) let callbackClient = sender
+        let revision = MainActor.assumeIsolated {
             inputRevision &+= 1
+            let revision = inputRevision
+            candidateLevels.reset()
             rankingClient = nil
             engine?.endDocumentContext()
             inputDiagnostics.beginActivation()
             voice.controllerActivated()
+            return revision
         }
         let span = IFStartupDiagnostics.shared.begin(.activation, source: .client)
         super.activateServer(sender)
+        MainActor.assumeIsolated {
+            guard revision == inputRevision, let client = callbackClient as? IMKTextInput else { return }
+            let level = Int(client.windowLevel())
+            guard revision == inputRevision else { return }
+            let bundleID = client.bundleIdentifier()
+            guard revision == inputRevision else { return }
+            candidateLevels.configure(level: level, bundleID: bundleID)
+        }
         let available = MainActor.assumeIsolated { engine?.available == true }
         IFStartupDiagnostics.shared.end(span, available ? .ready : .skipped)
         MainActor.assumeIsolated { inputDiagnostics.finishActivation(engineAvailable: available) }
@@ -276,6 +290,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
         let span = IFStartupDiagnostics.shared.begin(.deactivation, source: .client)
         MainActor.assumeIsolated {
             inputRevision &+= 1
+            candidateLevels.reset()
             inputDiagnostics.deactivationEntered()
         }
         defer {

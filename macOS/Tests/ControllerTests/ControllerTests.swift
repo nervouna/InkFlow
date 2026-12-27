@@ -58,6 +58,7 @@ struct ControllerTests {
         defer { isolated.cleanup() }
         try IFEngine.start(shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFStubHeadlessControllerFramework()
+        candidateWindowLevels(settings: isolated.settings)
         contextReading()
         closingParentheses(settings: isolated.settings)
         try documentContext(settings: isolated.settings)

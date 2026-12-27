@@ -1,5 +1,49 @@
 @preconcurrency import InputMethodKit
 import ObjectiveC
+import InkFlowNative
+
+@MainActor
+protocol CandidateWindow: AnyObject {
+    var level: NSWindow.Level { get set }
+}
+
+extension NSWindow: CandidateWindow {}
+
+@MainActor
+final class CandidateWindowLevels {
+    private var target: NSWindow.Level?
+    private weak var raised: (any CandidateWindow)?
+    private var original = NSWindow.Level.normal
+
+    nonisolated init() {}
+
+    func reset() {
+        restore()
+        target = nil
+    }
+
+    func configure(level: Int, bundleID: String?) {
+        let floor = bundleID == "com.openai.sky.app" ? NSWindow.Level.statusBar.rawValue : 0
+        let client = max(level, floor)
+        guard client >= NSWindow.Level.mainMenu.rawValue, client <= NSWindow.Level.popUpMenu.rawValue else { return }
+        target = NSWindow.Level(rawValue: client + 1)
+    }
+
+    func apply(to candidate: @autoclosure () -> (any CandidateWindow)?) {
+        guard let target, let window = candidate() else { return }
+        if raised !== window { restore() }
+        let current = window.level
+        guard current.rawValue < target.rawValue else { return }
+        original = current
+        raised = window
+        window.level = target
+    }
+
+    func restore() {
+        if let raised, raised.level == target { raised.level = original }
+        raised = nil
+    }
+}
 
 @MainActor
 protocol CandidatePresentation: AnyObject {
@@ -12,20 +56,32 @@ protocol CandidatePresentation: AnyObject {
 final class NativeCandidatePresentation: CandidatePresentation {
     private weak var panel: IMKCandidates?
 
-    init(panel: IMKCandidates) { self.panel = panel }
+    private let levels: CandidateWindowLevels
+
+    init(panel: IMKCandidates, levels: CandidateWindowLevels) {
+        self.panel = panel
+        self.levels = levels
+    }
 
     var candidatesVisible: Bool { panel?.isVisible() ?? false }
 
     func refreshCandidates(_ candidates: [String], highlight: Int) {
         guard let panel else { return }
         panel.update()
-        guard !candidates.isEmpty else { panel.hide(); return }
+        guard !candidates.isEmpty else {
+            hideCandidates()
+            return
+        }
         let index = min(max(0, highlight), candidates.count - 1)
         panel.selectCandidate(withIdentifier: panel.candidateStringIdentifier(candidates[index]))
         panel.show(kIMKLocateCandidatesBelowHint)
+        levels.apply(to: IFCandidateWindow(panel))
     }
 
-    func hideCandidates() { panel?.hide() }
+    func hideCandidates() {
+        panel?.hide()
+        levels.restore()
+    }
 }
 
 @MainActor
