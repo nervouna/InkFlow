@@ -5,6 +5,28 @@ import AppKit
 import InkFlowTestSupport
 
 extension ControllerTests {
+    @MainActor private static func imkEditing(settings: IFSettings) {
+        let unavailable = NSRange(location: NSNotFound, length: NSNotFound)
+        let client = RecordingClient(document: "f(文")
+        let controller = InkFlowInputController(server: nil, delegate: nil, client: client, settings: settings,
+            settingsWindow: IFSettingsWindowController(settings: settings), secureInput: { false })!
+        for (key, code) in [(")", 29), ("{", 33), ("{", 33), ("}", 30), ("}", 30)] {
+            client.mark = unavailable
+            check(controller.handle(keyEvent(UInt16(code), key, .shift), client: client))
+        }
+        check(client.insertions.count == 5)
+        let delimiters = client.document ?? ""
+        client.mark = unavailable
+        for letter in "nihao" { check(controller.handle(keyEvent(0, String(letter)), client: client)) }
+        client.reportedSelection = client.mark
+        check(controller.handle(keyEvent(51, "\u{7f}", .option), client: client))
+        let state = controller.engine!.snapshot()
+        check(delimiters == "f(文)「『』」" && state.preedit == "ni",
+              "IMK delimiters \(delimiters), preedit \(state.preedit)")
+        check(client.document == delimiters + "ni" && client.insertions.count == 5)
+        check(controller.handle(keyEvent(53, ""), client: client))
+    }
+
     @MainActor static func pairedPunctuation() throws {
         for engine in IFEngine.liveSessions {
             engine.clear()
@@ -13,6 +35,7 @@ extension ControllerTests {
         let isolated = IsolatedSettings()
         defer { isolated.cleanup() }
         let settings = isolated.settings
+        imkEditing(settings: settings)
         reentrantPunctuation(settings: settings)
         quoteReuse(settings: settings)
         let controller = InkFlowInputController(server: nil, delegate: nil, client: nil, settings: settings,
@@ -44,6 +67,22 @@ extension ControllerTests {
             check(client.document == prefix + expected && client.insertions.count == 1)
             check(client.selection == NSRange(location: (prefix + expected).utf16.count, length: 0))
         }
+
+        let unavailable = NSRange(location: NSNotFound, length: NSNotFound)
+        for (text, key, result) in [("「外", "{", "『"), ("f(文", ")", ")")] {
+            let pasted = RecordingClient(document: text)
+            pasted.mark = unavailable
+            press(pasted, key, result)
+            check(pasted.document == text + result)
+            check(pasted.requests == [NSRange(location: 0, length: text.utf16.count)])
+        }
+        let malformed = RecordingClient(document: "f(")
+        for mark in [NSRange(location: NSNotFound, length: 1), NSRange(location: 1, length: NSNotFound),
+                     NSRange(location: -1, length: 0)] {
+            malformed.mark = mark
+            check(IFPrecedingText.read(from: malformed, ownsMarkedText: false, secureInput: false).isEmpty)
+        }
+        check(malformed.requests.isEmpty)
 
         let pairs = [
             (")", "()（）﹙﹚︵︶｟｠⁽⁾₍₎❨❩❪❫⟮⟯⦅⦆⸨⸩⹙⹚⹛⹜⹢⹣༺༻༼༽﴾﴿"),
@@ -188,6 +227,12 @@ extension ControllerTests {
         func type(_ client: RecordingClient, _ text: String) {
             for letter in text { check(controller.handle(keyEvent(0, String(letter)), client: client)) }
         }
+        let selectedMark = RecordingClient(document: "f(")
+        selectedMark.mark = unavailable
+        type(selectedMark, "nihao")
+        selectedMark.reportedSelection = selectedMark.mark
+        press(selectedMark, ")", "你好)")
+        check(selectedMark.document == "f(你好)" && selectedMark.insertions.count == 1)
         let comparison = RecordingClient(document: "「外『API > 0")
         type(comparison, "nihao")
         press(comparison, "}", "你好』")

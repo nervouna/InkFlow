@@ -24,6 +24,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     var thunderPresentation: (any ThunderPresenting)? = nil
     var inputRevision: UInt64 = 0
     var deliveredPreedit = ""
+    weak var rankingClient: AnyObject?
     let ai: IFInputControllerAI
     let voice: IFInputControllerVoice
     let inputDiagnostics: IFInputLifecycleDiagnostics
@@ -258,6 +259,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     nonisolated override func activateServer(_ sender: Any!) {
         MainActor.assumeIsolated {
             inputRevision &+= 1
+            rankingClient = nil
             engine?.endDocumentContext()
             inputDiagnostics.beginActivation()
             voice.controllerActivated()
