@@ -31,6 +31,7 @@ extension AppleVoiceRecognizerTests {
         let view = VoiceActivityView(frame: NSRect(origin: .zero, size: VoiceActivityView.size))
         view.show(.recording(meter), reduceMotion: false)
         let oldTimer = view.timer!
+        check(oldTimer.timeInterval == 1.0 / 24)
         check(view.bars.isEmpty && view.accessibilityLabel() == "等待音频输入")
         meter.record(pcm(0))
         oldTimer.fire()
@@ -63,11 +64,18 @@ extension AppleVoiceRecognizerTests {
         view.show(.polishing, reduceMotion: false)
         check(!reduced.isValid && view.bars.isEmpty && view.accessibilityLabel() == "正在润色")
         let animation = view.timer!
+        check(animation.timeInterval == 1.0 / 24)
         let original = view.phase
         animation.fire()
         check(view.phase != original)
+        for _ in 1..<48 { animation.fire() }
+        let cycles = (view.phase - original) / (2 * .pi)
+        check(abs(cycles - 1) < 1e-9, "Expected one polishing cycle in 48 ticks, got \(cycles)")
+        animation.fire()
         view.show(.polishing, reduceMotion: true)
         check(!animation.isValid && view.timer == nil && !view.isHidden)
+        animation.fire()
+        check(view.phase == 0, "Reduce Motion stops the current cycle immediately")
         view.hide()
         check(view.isHidden && view.timer == nil)
         for status in [InputStatus.voiceRecordingHold(meter), .voiceRecordingToggle(meter), .voiceCorrecting] {

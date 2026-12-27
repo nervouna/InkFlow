@@ -70,7 +70,7 @@ final class VoiceActivityView: NSView {
             let label = level == 0 ? "录音中，静音" : "录音中，检测到声音"
             if accessibilityLabel() != label { setAccessibilityLabel(label) }
         } else {
-            phase += .pi / 16
+            phase += 2 * .pi / 48
         }
         needsDisplay = true
     }
