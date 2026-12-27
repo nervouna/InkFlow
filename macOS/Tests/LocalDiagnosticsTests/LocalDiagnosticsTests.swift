@@ -101,6 +101,14 @@ private final class ProducerCapture: @unchecked Sendable {
             InputDiagnostics.write(.init(event: .firstKeyCheckpoint, reason: .none, outcome: nil,
                 controller: UUID(), activation: session, key: attempt, stage: .routing,
                 elapsedMilliseconds: 12.5))
+            let lifecycle = IFInputLifecycleDiagnostics()
+            lifecycle.beginActivation()
+            lifecycle.beginComposition()
+            let deletion = lifecycle.beginSyllableDelete(isRepeat: true, firstKey: nil)
+            lifecycle.beginActivation()
+            deletion.path = .caret
+            deletion.reason = .rimeDeclined
+            deletion.finish(handled: true, route: .rime)
             AIDiagnostics.write(.init(event: .transportFailed, reason: .network, attempt: attempt,
                 session: session, networkCode: -1009, enabled: true, keyPresent: true))
             IFDictionaryCoordinator.persistentLogger(.init(.download, "secretContent-code", source: "secretContent-source",
@@ -129,6 +137,16 @@ private final class ProducerCapture: @unchecked Sendable {
         let inputJSON = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         precondition(inputJSON.contains("\"inputStage\":\"routing\""),
             "Exported first-key checkpoints must identify their bounded work stage")
+        let trace = snapshot.records.filter { $0.event.hasPrefix("syllableDelete") }
+        precondition(trace.map(\.outcome) == [.begin, .completed, .handled])
+        precondition(trace.map(\.reason) == ["repeatPress", "caret", "rimeDeclined"])
+        let key = trace[0].correlation
+        let composition = trace[0].context?.composition
+        precondition(key != nil && composition != nil && key != composition)
+        precondition(trace.allSatisfy {
+            $0.module == .input && $0.correlation == key && $0.context?.key == key
+                && $0.context?.composition == composition && $0.context?.activation == trace[0].context?.activation
+        })
         let encoded = String(decoding: try snapshot.jsonLines(), as: UTF8.self)
         precondition(!encoded.contains("secretContent"))
         precondition(snapshot.records.first { $0.module == .dictionary }?.reason == "unknown")

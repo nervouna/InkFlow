@@ -43,7 +43,7 @@ private final class RecordingThunderPanel: ThunderPanelPresenting {
     func hide() { hideCount += 1 }
 }
 
-private final class InputDiagnosticCapture: @unchecked Sendable {
+final class InputDiagnosticCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [InputDiagnosticRecord] = []
     func append(_ record: InputDiagnosticRecord) { lock.withLock { storage.append(record) } }
