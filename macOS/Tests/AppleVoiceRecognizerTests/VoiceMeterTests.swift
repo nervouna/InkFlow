@@ -14,6 +14,7 @@ extension AppleVoiceRecognizerTests {
 
     @MainActor static func voiceMeter(_ meter: VoiceLevelMeter, stoppedTap: (AVAudioPCMBuffer, AVAudioTime) -> Void) {
         microphoneFormats()
+        liveMotion()
         stoppedTap(pcm(1), AVAudioTime(sampleTime: 4800, atRate: 48000))
         check(meter.takeLevel() == nil, "A late tap cannot publish after finish")
         for invalid: Float in [.nan, .infinity, -.infinity] {
@@ -85,6 +86,98 @@ extension AppleVoiceRecognizerTests {
             check(status.activity == nil && !status.title.isEmpty)
         }
         print("PASS voice meter: synthetic levels, coalescing, session isolation, motion and accessibility")
+    }
+
+    @MainActor private static func liveMotion() {
+        let workspace = NSWorkspace.shared
+        func displayChanged() {
+            workspace.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                              object: workspace)
+        }
+
+        var reduced = false
+        var reads = 0
+        var onRead: (() -> Void)?
+        func preference() -> Bool {
+            reads += 1
+            onRead?()
+            return reduced
+        }
+
+        let frame = NSRect(origin: NSPoint(x: 12, y: 23), size: VoiceActivityView.size)
+        let view = VoiceActivityView(frame: frame)
+        let meter = VoiceLevelMeter()
+        view.show(.recording(meter), reduceMotion: preference())
+        let normal = view.timer!
+        meter.record(pcm(0.4))
+        normal.fire()
+        let history = view.bars
+        displayChanged()
+        check(view.timer === normal && view.bars == history)
+        meter.record(pcm(0))
+        reduced = true
+        displayChanged()
+        check(!normal.isValid && view.timer?.timeInterval == 0.2, "Recording slows during the same capture")
+        let slow = view.timer!
+        normal.fire()
+        check(view.bars == history && view.frame == frame, "A display change must not sample the meter")
+        slow.fire()
+        check(view.bars.max() == 0 && view.accessibilityLabel() == "录音中，静音")
+        reduced = false
+        displayChanged()
+        check(!slow.isValid && view.timer?.timeInterval == 1.0 / 24)
+        meter.record(pcm(0.4))
+        slow.fire()
+        check(view.bars.max() == 0)
+        let resumed = view.timer!
+        resumed.fire()
+        check(view.bars == history && view.frame == frame, "The same meter resumes with history")
+
+        view.show(.polishing, reduceMotion: preference())
+        let animation = view.timer!
+        animation.fire()
+        let phase = view.phase
+        let before = reads
+        displayChanged()
+        check(reads == before + 1 && view.timer === animation && view.phase == phase)
+        reduced = true
+        displayChanged()
+        resumed.fire()
+        animation.fire()
+        check(!resumed.isValid && !animation.isValid && view.timer == nil && view.phase == phase)
+        check(!view.isHidden && view.frame == frame && view.accessibilityLabel() == "正在润色")
+        reduced = false
+        displayChanged()
+        check(view.timer?.timeInterval == 1.0 / 24 && view.phase == phase)
+        view.timer?.fire()
+        check(view.phase > phase)
+        reduced = true
+        onRead = { view.show(.recording(meter), reduceMotion: false) }
+        displayChanged()
+        onRead = nil
+        check(view.timer?.timeInterval == 1.0 / 24, "An interrupted notification cannot change the replacement")
+        view.show(.polishing, reduceMotion: preference())
+        check(view.timer == nil && view.phase == 0)
+        reduced = false
+        onRead = view.hide
+        displayChanged()
+        onRead = nil
+        check(view.isHidden && view.timer == nil, "A pending notification cannot restart a hidden view")
+        view.hide()
+        let hidden = reads
+        displayChanged()
+        check(reads == hidden && view.isHidden && view.timer == nil)
+
+        var temporary: VoiceActivityView? = VoiceActivityView()
+        weak var released: VoiceActivityView?
+        released = temporary
+        temporary?.show(.polishing, reduceMotion: preference())
+        let stale = temporary?.timer
+        temporary = nil
+        let finished = reads
+        displayChanged()
+        check(released == nil && stale?.isValid == false && reads == finished)
+        print("PASS live Reduce Motion: recording, polishing, replacement, hide and teardown")
     }
 
     @MainActor private static func microphoneFormats() {
