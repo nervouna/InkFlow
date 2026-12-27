@@ -94,6 +94,8 @@ final class VoiceSession {
     }
 
     private var pendingText: String { pending.map(\.raw).joined() }
+    private var nextCorrection: Correction? { stopped && stopTimer == nil ? nil : correct }
+    var hasPendingCorrection: Bool { !pending.isEmpty && nextCorrection != nil }
 
     func receiveVolatile(_ text: String, id token: UUID) {
         guard id == token, !recognitionEnded, volatile != text else { return }
@@ -181,7 +183,7 @@ final class VoiceSession {
     private func advance(id token: UUID) {
         guard id == token, !delivering, worker == nil else { return }
         while let segment = pending.first {
-            if let correct, !stopped || stopTimer != nil {
+            if let correct = nextCorrection {
                 let context = previous
                 correctionTimer = timer(after: limits.correctionWait, id: token) { session in
                     session.worker?.cancel()
