@@ -12,7 +12,6 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     private var modeModifierArmed: ShortcutBinding?
     private var selectionKeyCount: Int?
     private var syllableDeletePress: NSEvent?
-    weak var rankingClient: AnyObject?
 
     nonisolated override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask(arrayLiteral: .keyDown, .keyUp, .flagsChanged).rawValue)
@@ -110,9 +109,14 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             guard rangesMatch() else { return false }
             if selection == mark {
                 var actual = mark
-                guard let text = sender.string(from: mark, actualRange: &actual),
-                      actual == mark, text.utf16.elementsEqual(state.preedit.utf16),
-                      rangesMatch() else { return false }
+                let text = sender.string(from: mark, actualRange: &actual)
+                guard rangesMatch() else { return false }
+                if let text {
+                    guard actual == mark, text.utf16.elementsEqual(state.preedit.utf16) else { return false }
+                } else {
+                    guard actual == NSRange(location: 0, length: 0),
+                          self.rankingClient === sender as AnyObject else { return false }
+                }
             }
             guard engine.snapshot() == state else { return false }
             return engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt)
