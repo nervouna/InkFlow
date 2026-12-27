@@ -729,13 +729,13 @@ struct ControllerTests {
         var secure = false
         reentrant.onSelectedRange = { secure = true }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty)
+                                   secureInput: { secure }) == nil)
         check(reentrant.markedRangeReads == 0 && reentrant.requests.isEmpty,
               "A secure transition in selectedRange blocks later marked-range and string reads")
         secure = false; reentrant.onSelectedRange = nil
         reentrant.onMarkedRange = { secure = true }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty)
+                                   secureInput: { secure }) == nil)
         check(reentrant.requests.isEmpty,
               "A secure transition in markedRange blocks the later string read")
         secure = false; reentrant.onMarkedRange = nil
@@ -744,7 +744,7 @@ struct ControllerTests {
             return ("前缀", range)
         }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty,
+                                   secureInput: { secure }) == nil,
               "Text returned while secure input activates is discarded")
         print("PASS context reading: bounded UTF-16, emoji, selection, owned/foreign marks, adjusted/unmodified/malformed ranges, nil/unavailable/secure clients")
     }

@@ -61,12 +61,13 @@ struct PairedPunctuation {
 
     private static let closers = Set(pairs.values.map(\.close))
     let key: Key
-    let replacement: Unicode.Scalar
+    let prefix: String
     let candidate: String
 
     func replacingDelimiter(in commit: String) -> String {
         guard let last = commit.unicodeScalars.last, key.output.unicodeScalars.contains(last),
-              commit.unicodeScalars.dropLast().elementsEqual(candidate.unicodeScalars) else { return commit }
+              commit.unicodeScalars.dropLast().elementsEqual(candidate.unicodeScalars),
+              let replacement = matchingDelimiter() else { return commit }
         return candidate + String(replacement)
     }
 
@@ -92,11 +93,15 @@ struct PairedPunctuation {
         return !after.contains(opening.close)
     }
 
-    init?(key: Key, prefix: String, candidate: String) {
-        let scalars = prefix.unicodeScalars
+    private func matchingDelimiter() -> Unicode.Scalar? {
+        let remaining = key.lookback - candidate.utf16.suffix(key.lookback).count
+        let document = IFPrecedingText.bounded(prefix, to: remaining)
+        let tail = IFPrecedingText.bounded(candidate, to: key.lookback)
+        let scalars = (document + tail).unicodeScalars
+        let prefixLength = document.unicodeScalars.count
         var stack: [Pair] = []
         var closedQuote = false
-        for i in scalars.indices {
+        for (offset, i) in scalars.indices.enumerated() {
             let scalar = scalars[i]
             if CharacterSet.newlines.contains(scalar) {
                 stack.removeAll()
@@ -119,7 +124,7 @@ struct PairedPunctuation {
             } else if let pair = Self.pairs[scalar] {
                 if pair.close == scalar, let previous, Self.word(previous) { continue }
                 stack.append(pair)
-            } else if Self.closers.contains(scalar) || scalar == "〟" {
+            } else if offset < prefixLength, Self.closers.contains(scalar) || scalar == "〟" {
                 stack.removeAll()
                 closedQuote = false
             }
@@ -127,15 +132,10 @@ struct PairedPunctuation {
         if key == .open {
             guard let corner = stack.last(where: { $0.close == "」" || $0.close == "』" }),
                   corner.close == "」" else { return nil }
-            replacement = "『"
-        } else if let match = stack.last, match.key == key {
-            replacement = match.close
-        } else if closedQuote && (key == .double || key == .single) {
-            replacement = key == .double ? "“" : "‘"
-        } else {
-            return nil
+            return "『"
         }
-        self.key = key
-        self.candidate = candidate
+        if let match = stack.last, match.key == key { return match.close }
+        if closedQuote && (key == .double || key == .single) { return key == .double ? "“" : "‘" }
+        return nil
     }
 }

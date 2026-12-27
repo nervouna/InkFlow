@@ -219,6 +219,64 @@ extension ControllerTests {
         type(delimited, "dz")
         press(delimited, ")", "示例）)")
         try settings.deleteCustomPhrase(id: phrase.id)
+        let shortTail = String(repeating: "字", count: 13) + "😀"
+        let longTail = String(repeating: "字", count: 253) + "😀"
+        let comparisons = String(repeating: "a < b ", count: 512)
+        for (prefix, text, key, delimiter) in [
+            ("f(", "（示例", ")", "）"), ("f（", "(示例", ")", ")"), ("", "(示例", ")", ")"),
+            ("f(（", "文）", ")", ")"), ("「", "『内", "}", "』"), ("「外『", "内』", "}", "」"),
+            ("「外『API >", "0", "}", "』"), ("「外『API <", "10", "}", "』"), ("「外『API", ">0", "}", "』"),
+            ("", "「外", "{", "『"), ("「", "『内", "{", "「"), ("f(\n", "示例", ")", "）"),
+            ("(", shortTail, ")", ")"), ("(", shortTail + "字", ")", "）"),
+            ("『", longTail, "}", "』"), ("『", longTail + "字", "}", "」"),
+            ("(", "😀" + shortTail, ")", "）"), ("", "(" + shortTail, ")", ")"),
+            ("", "『" + longTail + "字", "}", "」"), ("", comparisons + "『内", "}", "』")
+        ] {
+            let saved = try settings.saveCustomPhrase(code: "dz", text: text)
+            let space = RecordingClient(document: prefix)
+            type(space, "dz")
+            check(engine.snapshot().candidates.first == text)
+            check(controller.handle(keyEvent(49, " "), client: space))
+            check(space.document == prefix + text && space.insertions.count == 1)
+            let client = RecordingClient(document: prefix)
+            type(client, "dz")
+            let reads = client.requests.count
+            press(client, key, text + delimiter)
+            check(client.document == prefix + text + delimiter && client.insertions.count == 1)
+            check(client.requests.count == reads + (prefix.isEmpty ? 0 : 1))
+            try settings.deleteCustomPhrase(id: saved.id)
+        }
+        let opening = try settings.saveCustomPhrase(code: "ni", text: "(é")
+        for mode in ["secure", "unreadable", "malformed", "foreign"] {
+            let unknown = RecordingClient(document: mode == "secure" ? "" : "字")
+            type(unknown, "ni")
+            let reads = unknown.requests.count
+            switch mode {
+            case "secure": controller.secureInput = { true }
+            case "unreadable": unknown.contextAvailable = false
+            case "malformed": unknown.substringResponse = { _ in ("字", NSRange(location: 0, length: 2)) }
+            default: unknown.mark.length -= 1
+            }
+            press(unknown, ")", "(é）")
+            let requested = mode == "unreadable" || mode == "malformed"
+            check(unknown.requests.count == reads + (requested ? 1 : 0))
+            controller.secureInput = { false }
+        }
+        let changed = RecordingClient(document: "f(")
+        type(changed, "ni")
+        let match = controller.prepareRankingContext(engine, client: changed, event: keyEvent(29, ")", .shift))
+        for commit in ["(e\u{301}）", "(é", "(é。", "其他）"] {
+            check(match?.replacingDelimiter(in: commit).unicodeScalars.elementsEqual(commit.unicodeScalars) == true)
+        }
+        check(controller.handle(keyEvent(53, ""), client: changed))
+        let selected = RecordingClient(document: "f（")
+        type(selected, "nihao")
+        check(controller.handle(keyEvent(123, ""), client: selected))
+        check(engine.snapshot().candidates.first == opening.text, "Prefix choice: \(engine.snapshot())")
+        check(controller.handle(keyEvent(18, "1"), client: selected))
+        check(engine.aiInputIdentity()?.selectedPrefix == opening.text, "Selected prefix: \(engine.snapshot())")
+        press(selected, ")", "(é好)")
+        try settings.deleteCustomPhrase(id: opening.id)
         let apostrophe = RecordingClient(document: "'")
         type(apostrophe, "ni")
         check(controller.handle(keyEvent(39, "'"), client: apostrophe))

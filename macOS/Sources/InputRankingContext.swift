@@ -36,9 +36,9 @@ extension InkFlowInputController {
             limit: limit, markedLength: composing ? state.preedit.utf16.count : nil)
         guard revision == inputRevision, self.engine === engine,
               rankingClient === client as AnyObject? else { return nil }
-        let bounded = IFPrecedingText.bounded(prefix)
+        let bounded = IFPrecedingText.bounded(prefix ?? "")
         if !composing { engine.startDocumentContextPreservingFirst(bounded) }
-        guard let key, !prefix.isEmpty else { return nil }
+        guard let key, let prefix, !prefix.isEmpty || !candidate.isEmpty else { return nil }
         let context = limit > IFPrecedingText.limit ? prefix : bounded
         return PairedPunctuation(key: key, prefix: context, candidate: candidate)
     }
