@@ -84,25 +84,37 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     }
 
     private func deleteSyllable(_ event: NSEvent, client sender: IMKTextInput?, capturedAt: TimeInterval) -> Bool {
-        guard let sender, sender as AnyObject === client() as AnyObject? else { return false }
         guard ownsMarkedText else { return syllableDeletePress != nil }
+        guard let sender, sender as AnyObject === client() as AnyObject? else { return true }
         if !event.isARepeat { syllableDeletePress = event }
+        let revision = inputRevision
         guard let press = syllableDeletePress, !secureInput(), let engine, engine.available else { return true }
         let state = engine.snapshot()
         guard state.cursor > 0, !state.candidates.isEmpty,
               state.preedit == deliveredPreedit else { return true }
         func stillOwned() -> Bool {
-            syllableDeletePress === press && ownsMarkedText && self.engine === engine
+            inputRevision == revision && syllableDeletePress === press && ownsMarkedText && self.engine === engine
                 && engine.available && !secureInput()
         }
         let mark = sender.markedRange()
         guard stillOwned(), mark.length == state.preedit.utf16.count, mark.location >= 0,
               mark.location < Int.max - mark.length else { return true }
-        let selection = NSRange(location: mark.location + state.cursor, length: 0)
+        let caret = NSRange(location: mark.location + state.cursor, length: 0)
+        let selection = sender.selectedRange()
+        guard stillOwned(), selection == caret || selection == mark else { return true }
+        func rangesMatch() -> Bool {
+            stillOwned() && sender.selectedRange() == selection && stillOwned()
+                && sender.markedRange() == mark && stillOwned()
+        }
         _ = refreshWithInputDiagnostics(sender) {
-            guard stillOwned(), sender.selectedRange() == selection,
-                  stillOwned(), sender.markedRange() == mark,
-                  stillOwned(), engine.snapshot() == state else { return false }
+            guard rangesMatch() else { return false }
+            if selection == mark {
+                var actual = mark
+                guard let text = sender.string(from: mark, actualRange: &actual),
+                      actual == mark, text.utf16.elementsEqual(state.preedit.utf16),
+                      rangesMatch() else { return false }
+            }
+            guard engine.snapshot() == state else { return false }
             return engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt)
         }
         return true

@@ -11,20 +11,21 @@ extension ControllerTests {
             settings: settings, settingsWindow: IFSettingsWindowController(settings: settings),
             secureInput: { false })!
         let engine = controller.engine!
+        let unavailable = NSRange(location: NSNotFound, length: NSNotFound)
 
         func key(_ code: UInt16, _ text: String = "") {
             check(controller.handle(keyEvent(code, text), client: client))
         }
-        func compose(_ input: String, after text: String) {
+        func compose(_ input: String, after text: String, imkRanges: Bool = false) {
             client.document = text
-            client.mark = NSRange(location: NSNotFound, length: 0)
+            client.mark = imkRanges ? unavailable : NSRange(location: NSNotFound, length: 0)
             client.selection = NSRange(location: text.utf16.count, length: 0)
             client.requests.removeAll()
             for character in input { key(0, String(character)) }
             check(controller.candidates(nil) as? [String] == engine.snapshot().candidates)
         }
-        func pages(after text: String) -> [String] {
-            compose("xie", after: text)
+        func pages(after text: String, imkRanges: Bool = false) -> [String] {
+            compose("xie", after: text, imkRanges: imkRanges)
             let first = engine.snapshot().candidates
             check(first.count == settings.candidateCount)
             var all = first
@@ -66,6 +67,8 @@ extension ControllerTests {
             let ranked = pages(after: prefix)
             check(Array(ranked.prefix(count)) == expected,
                   "Expected \(expected) with \(count) candidates, got \(ranked.prefix(count))")
+            check(client.requests == [NSRange(location: 0, length: 3)])
+            check(pages(after: prefix, imkRanges: true) == ranked, "IMK paging with \(count) candidates")
             check(client.requests == [NSRange(location: 0, length: 3)])
             let plain = pages(after: "")
             check(plain.sorted() == ranked.sorted(), "Every candidate stays reachable exactly as often")

@@ -33,6 +33,71 @@ extension ControllerTests {
 
         do {
             let (controller, client) = session("nihao")
+            let other = RecordingClient(document: "other")
+            check(controller.handle(delete, client: other))
+            check(controller.handle(repeated, client: other))
+            check(other.mutations.isEmpty)
+            expect(controller, client, "nihao")
+            let reads = client.requests.count
+            client.reportedSelection = client.mark
+            check(controller.handle(delete, client: client))
+            check(client.requests.count == reads + 1 && client.requests.last == client.reportedSelection)
+            expect(controller, client, "ni")
+            client.reportedSelection = client.mark
+            check(controller.handle(repeated, client: client))
+            expect(controller, client, "")
+            let mutations = client.mutations
+            check(controller.handle(repeated, client: client))
+            check(client.mutations == mutations && client.document == "A😀B")
+        }
+        do {
+            let (controller, client) = session("nihaoma")
+            check(controller.handle(keyEvent(123, ""), client: client))
+            client.reportedSelection = client.mark
+            check(controller.handle(delete, client: client))
+            expect(controller, client, "nima", caret: 2)
+        }
+        for mode in ["partial", "unavailable", "foreign", "replaced", "unreadable", "moved", "secure",
+                     "reentry", "adjusted"] {
+            let (controller, client) = session("nihao")
+            let previous = client.mutations
+            let reads = client.requests.count
+            client.reportedSelection = client.mark
+            switch mode {
+            case "partial": client.reportedSelection?.length -= 1
+            case "unavailable": client.reportedSelection = NSRange(location: NSNotFound, length: NSNotFound)
+            case "foreign": client.document = "A😀abcdefB"
+            case "replaced":
+                client.testBundleIdentifierProvider = {
+                    client.testBundleIdentifierProvider = nil
+                    client.document = "A😀abcdefB"
+                    return client.testBundleID
+                }
+            case "unreadable": client.contextAvailable = false
+            case "secure": controller.secureInput = { true }
+            case "adjusted":
+                client.substringResponse = { _ in ("ni hao", NSRange(location: 0, length: 6)) }
+            default:
+                client.substringResponse = { range in
+                    if mode == "moved" {
+                        client.reportedSelection = client.selection
+                    } else {
+                        controller.activateServer(client)
+                    }
+                    return ("ni hao", range)
+                }
+            }
+            let expected = mode == "replaced" ? "A😀abcdefB" : client.document
+            check(controller.handle(delete, client: client))
+            client.substringResponse = nil
+            check(client.document == expected && client.mutations == previous && client.insertions.isEmpty, mode)
+            check(controller.engine!.qualitySnapshot().rawInput == "nihao")
+            if mode == "secure" { check(client.requests.count == reads) }
+        }
+        print("PASS IMK selected preedit: caret, held delete, foreign mark, secure input and callback changes")
+
+        do {
+            let (controller, client) = session("nihao")
             let engine = controller.engine!
             let index = engine.snapshot().candidates.firstIndex(of: "你")!
             check(controller.handle(keyEvent(0, String(index + 1)), client: client))
