@@ -24,8 +24,7 @@ INPUTS.extend('Core/Portable/' + part for part in (
     'src', 'native', 'dictionary', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'build-native.py',
     'native-sources.lock.json', 'prepare-resources.sh',
 ))
-CACHE = ['deps', 'dictionary-sources', 'portable/prefix', 'portable/sources/rime/include',
-         'portable/native-deps.stamp']
+CACHE = ['portable/prefix', 'portable/sources/rime/include', 'portable/native-deps.stamp']
 
 
 def layout(corpus):
@@ -152,12 +151,30 @@ def resource_digest(resources):
     return hashlib.sha256('\n'.join(hashes).encode()).hexdigest()
 
 
+def seed_sources(tree, seed):
+    def copy(folder, name, expected):
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]+', name):
+            return
+        source = seed / folder / name
+        if source.is_file() and digest(source) == expected:
+            dest = tree / 'build' / folder
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest / name)
+
+    script = (tree / 'Core/scripts/resource-dependencies.sh').read_text()
+    for name, sha in re.findall(r'^fetch (\S+) ([a-f0-9]{64}) ', script, re.MULTILINE):
+        copy('deps', name, sha)
+    for spec in json.loads((tree / 'Core/config/chinese-sources.json').read_bytes()):
+        copy('dictionary-sources', spec['id'] + '.yaml', spec['pinnedSHA256'])
+
+
 def prepare(tree, sha, seed, benchmark):
     archive = tree / 'sources.tar'
     subprocess.run(['git', 'archive', '--output', archive, sha], check=True)
     subprocess.run(['tar', '-xf', archive, '-C', tree], check=True)
     archive.unlink()
     shutil.copyfile(benchmark, tree / BENCH)
+    seed_sources(tree, seed)
     portable = tree / 'build/portable'
     portable.mkdir(parents=True, exist_ok=True)
     for name in CACHE:
@@ -267,7 +284,7 @@ def main(argv=None):
     lines.append('Nine-candidate headless input only. Controller and display latency are outside the measurement.')
     if 'error' in report:
         lines.append(f"Measurement failed during {report['stage']} ({report['error']}).")
-    elif len(report['builds']) == 1:
+    elif len({arm['built_from'] for arm in report['builds'].values()}) == 1:
         lines.append('All revisions have identical engine inputs. Each trial uses a fresh process.')
     for sha, result in report['comparisons'].items():
         if result.get('verdict'):

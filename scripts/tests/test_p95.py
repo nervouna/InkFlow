@@ -114,6 +114,32 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(json.loads(out.read_text())['verdict'], 'error')
             self.assertNotIn('private data', out.read_text())
 
+    def test_cache_uses_each_revision_pins(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seed = root / 'seed'
+            for name in ['deps/emoji.txt', 'deps/pinyin.tar.gz', 'dictionary-sources/base.yaml',
+                         'dictionary-sources/removed.yaml']:
+                (seed / name).parent.mkdir(parents=True, exist_ok=True)
+                (seed / name).write_text('old')
+            sha = p95.digest(seed / 'deps/emoji.txt')
+            for tag, pin in [('initial', '0' * 64), ('matching', sha), ('repinned', '1' * 64)]:
+                tree = root / tag
+                (tree / 'Core/scripts').mkdir(parents=True)
+                (tree / 'Core/config').mkdir()
+                script = tree / 'Core/scripts/resource-dependencies.sh'
+                script.write_text(f'fetch emoji.txt {pin} url\nfetch pinyin.tar.gz {sha} url\n')
+                spec = [{'id': 'base', 'pinnedSHA256': pin}]
+                (tree / 'Core/config/chinese-sources.json').write_text(json.dumps(spec))
+                p95.seed_sources(tree, seed)
+                build = tree / 'build'
+                self.assertTrue((build / 'deps/pinyin.tar.gz').exists())
+                self.assertEqual((build / 'deps/emoji.txt').exists(), pin == sha)
+                self.assertEqual((build / 'dictionary-sources/base.yaml').exists(), pin == sha)
+                self.assertFalse((build / 'dictionary-sources/removed.yaml').exists())
+                if tag == 'matching':
+                    seed = build
+
     def test_paths(self):
         file = (ROOT / '.github/workflows/p95.yml').read_text()
         triggers = file.split('    paths:\n')[1].split('  workflow_dispatch:')[0]
