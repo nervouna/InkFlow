@@ -75,6 +75,7 @@ struct ControllerTests {
         compositionKeys()
         forgetCandidate()
         deleteSyllable()
+        try pairedPunctuation()
         try deliveryAndRecovery(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         try inputLifecycleDiagnostics(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFEngine.stop()

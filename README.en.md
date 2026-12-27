@@ -37,6 +37,8 @@ The Chinese/English toggle and the voice keys can be changed under 快捷键 (Sh
 | --- | --- |
 | Pick a candidate | Space, a number, or click |
 | Previous / next page | `[` / `]`, or `Page Up` / `Page Down` |
+| Delete the preceding pinyin syllable | `Option` + Backspace while composing |
+| Nest corner quotes | By default, `{` opens a level and `}` closes it, as in 「outer『inner』outer」 |
 | Cancel input | `Esc` |
 | Commit the typed letters | Return |
 | Toggle Chinese / English | Tap left `Shift` |

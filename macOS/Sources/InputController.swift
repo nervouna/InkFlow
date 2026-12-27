@@ -22,6 +22,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     var aiPresentation: (any AISuggestionPresentation)?
     var statusPresentation: (any InputStatusPresenting)? = nil
     var thunderPresentation: (any ThunderPresenting)? = nil
+    var inputRevision: UInt64 = 0
     var deliveredPreedit = ""
     let ai: IFInputControllerAI
     let voice: IFInputControllerVoice
@@ -256,6 +257,7 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
 
     nonisolated override func activateServer(_ sender: Any!) {
         MainActor.assumeIsolated {
+            inputRevision &+= 1
             engine?.endDocumentContext()
             inputDiagnostics.beginActivation()
             voice.controllerActivated()
@@ -270,7 +272,10 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
     nonisolated override func deactivateServer(_ sender: Any!) {
         nonisolated(unsafe) let callbackClient = sender
         let span = IFStartupDiagnostics.shared.begin(.deactivation, source: .client)
-        MainActor.assumeIsolated { inputDiagnostics.deactivationEntered() }
+        MainActor.assumeIsolated {
+            inputRevision &+= 1
+            inputDiagnostics.deactivationEntered()
+        }
         defer {
             MainActor.assumeIsolated { inputDiagnostics.deactivationFinished() }
             IFStartupDiagnostics.shared.end(span)

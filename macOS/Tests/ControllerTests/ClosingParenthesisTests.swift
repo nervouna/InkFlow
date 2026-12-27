@@ -12,7 +12,7 @@ extension ControllerTests {
         func insertClose(_ client: RecordingClient, expected: String, document: String, reads: Int = 1) {
             let mutations = client.mutations
             let requests = client.requests.count
-            let anchor = client.selection.location
+            let anchor = client.mark.length > 0 ? client.mark.location : client.selection.location
             check(controller.handle(close, client: client))
             check(client.mutations == mutations + ["insert:" + expected] && client.document == document,
                   "Expected \(document) after a single close, got \(client.mutations)")
@@ -118,7 +118,7 @@ extension ControllerTests {
         let composing = RecordingClient(document: "f(")
         for letter in "nihao" { check(controller.handle(keyEvent(0, String(letter)), client: composing)) }
         check(composing.requests.count == 1)
-        insertClose(composing, expected: "你好）", document: "f(你好）", reads: 0)
+        insertClose(composing, expected: "你好)", document: "f(你好)")
 
         let modes = RecordingClient(document: "（字")
         IFEngine.personalDataSuspended = true

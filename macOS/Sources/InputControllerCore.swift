@@ -132,12 +132,13 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         _ = refreshWithInputDiagnostics(client)
     }
 
-    private func refreshWithInputDiagnostics(_ client: IMKTextInput?, event: NSEvent? = nil,
-                                             precedingText: String = "",
+    private func refreshWithInputDiagnostics(_ client: IMKTextInput?, fromKey: Bool = false,
+                                             punctuation: PairedPunctuation? = nil,
                                              syllableEdit: (() -> Bool)? = nil) -> InputDeliveryDiagnostic {
         var delivery = InputDeliveryDiagnostic(clientPresent: client != nil, commitInsertion: false,
                                                markedTextUpdate: false, markedTextClear: false)
         guard !voice.blocksRime else { return delivery }
+        let revision = inputRevision
         let previousPreeditCount = deliveredPreedit.count
         observeQualityVisibility()
         ai.beginRefresh(client: client)
@@ -145,7 +146,8 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let deliveringEngine = engine
         deliveringEngine?.beginDelivery()
         defer { deliveringEngine?.endDelivery() }
-        if event == nil { associateQualityClient(client) }
+        if !fromKey { associateQualityClient(client) }
+        guard revision == inputRevision else { return delivery }
         var commit: String
         if let syllableEdit {
             guard syllableEdit() else { return delivery }
@@ -153,11 +155,8 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         } else {
             commit = engine?.takeCommit(recordQuality: false) ?? ""
         }
-        if !precedingText.isEmpty, commit == "）", let event, event.characters == ")",
-           event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
-           engine?.asciiMode == false, engine?.inputPreferences?[.englishPunctuation] == false,
-           IFPrecedingText.needsASCIIParenthesis(after: precedingText), !secureInput() {
-            commit = ")"
+        if let punctuation, !commit.isEmpty, !secureInput() {
+            commit = punctuation.replacingDelimiter(in: commit)
         }
         if !commit.isEmpty {
             let insertion = inputDiagnostics.insertionBegan(clientPresent: client != nil)
@@ -168,12 +167,14 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
                                                markedTextUpdate: false, markedTextClear: false)
             client?.insertText(commit, replacementRange: NSRange(location: NSNotFound, length: 0))
             inputDiagnostics.insertionFinished(insertion, clientPresent: client != nil)
+            guard revision == inputRevision else { return delivery }
         }
         if !commit.isEmpty || qualityInsertionDepth == 0 {
             engine?.qualityRecorder?.commitDrained(commit, insertionIssued: !commit.isEmpty && client != nil,
                                                   clientID: syllableEdit == nil
                                                       ? client?.uniqueClientIdentifierString() : nil)
         }
+        guard revision == inputRevision else { return delivery }
         let state = engine?.snapshot() ?? EngineSnapshot()
         if state.preedit.isEmpty, previousPreeditCount > 0 { engine?.applyConfigurationIfIdle() }
         if !state.preedit.isEmpty {
@@ -193,6 +194,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             client?.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
                                   replacementRange: NSRange(location: NSNotFound, length: 0))
         }
+        guard revision == inputRevision else { return delivery }
         if settings.thunderMode {
             if !commit.isEmpty {
                 thunderPresentation?.burst(.commit, client: client, characterIndex: 0)
@@ -214,7 +216,10 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         nonisolated(unsafe) let callbackEvent = event
         nonisolated(unsafe) let callbackClient = sender
         return MainActor.assumeIsolated {
-            let firstKey = callbackEvent?.type == .keyDown ? inputDiagnostics.beginFirstKey() : nil
+            let keyDown = callbackEvent?.type == .keyDown
+            if keyDown { inputRevision &+= 1 }
+            let revision = inputRevision
+            let firstKey = keyDown ? inputDiagnostics.beginFirstKey() : nil
             @MainActor func finishFirstKey(_ handled: Bool, _ reason: InputDiagnosticReason,
                                            delivery: InputDeliveryDiagnostic? = nil) -> Bool {
                 inputDiagnostics.finishFirstKey(firstKey, outcome: handled ? .handled : .passThrough,
@@ -295,14 +300,16 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             inputDiagnostics.engineAvailability(true)
             let client = callbackClient as? IMKTextInput
             associateQualityClient(client)
+            guard revision == inputRevision else { return finishFirstKey(true, .rime) }
             engine.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
-            let precedingText = secureInput ? "" : prepareRankingContext(engine, client: client)
+            let punctuation = secureInput ? nil : prepareRankingContext(engine, client: client, event: callbackEvent)
+            guard revision == inputRevision else { return finishFirstKey(true, .rime) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .context)
             let handled = engine.event(callbackEvent, capturedAt: entered)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .rime)
             if !handled && !engine.snapshot().preedit.isEmpty { engine.commit(capturedAt: entered) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .commit)
-            let delivery = refreshWithInputDiagnostics(client, event: callbackEvent, precedingText: precedingText)
+            let delivery = refreshWithInputDiagnostics(client, fromKey: true, punctuation: handled ? punctuation : nil)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .refresh)
             return finishFirstKey(handled, .rime, delivery: delivery)
         }
