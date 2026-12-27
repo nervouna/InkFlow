@@ -4,6 +4,7 @@ import Foundation
 
 extension VoiceSessionTests {
     @MainActor static func voiceTerms() async throws {
+        try protectedBoundaries()
         try mailboxBoundaries()
         try mailboxLiterals()
         let terms = try VoiceTerms([
@@ -33,6 +34,7 @@ extension VoiceSessionTests {
             #"unmatched "note "/tmp/a git hub""#, #"标记「字，"git hub"@example.org"#,
             #"unmatched "note /tmp "/tmp/a git hub""#,
             "git`hub@example.org", "git!#$%&'*+-/=?^_`{|}~hub@example.org",
+            "https://example.org/a：git/x", "/tmp/a：git/file", "git`tag`hub@example.org",
             "https://example.com/a'git", "git'o@example.com", "https://example.org/a,git",
             "https://host/first,git@example.org,git", #"/tmp/a\ git\ hub"#,
             "git://example.org/a;git:git(git)", "https://host/a(git)/git@example.org;git",
@@ -57,6 +59,10 @@ extension VoiceSessionTests {
             ("git hub service", "Git HubService"),
             ("git hub,git@example.org", "GitHub,git@example.org"),
             ("git`hub@example.org，git hub！", "git`hub@example.org，GitHub！"),
+            ("git<https://example.org/a;git:git(git)>git", "Git<https://example.org/a;git:git(git)>Git"),
+            ("git`tag@example.org，git hub `git hub`", "git`tag@example.org，GitHub `git hub`"),
+            ("git`a@example.org，git hub，git`b@example.org", "git`a@example.org，GitHub，git`b@example.org"),
+            (#"`echo "/tmp/a` git hub"#, #"`echo "/tmp/a` GitHub"#),
             (#"5"，“/tmp/目录 git hub”，git hub"#, #"5"，“/tmp/目录 git hub”，GitHub"#),
             (#"5" "/tmp/a git hub" git hub"#, #"5" "/tmp/a git hub" GitHub"#),
             (#""/tmp/a" git hub "/tmp/b git hub""#, #""/tmp/a" GitHub "/tmp/b git hub""#),
@@ -81,6 +87,32 @@ extension VoiceSessionTests {
         try await timedOutTerms()
         try await tailTerms()
         try boundedTerms()
+    }
+
+    @MainActor private static func protectedBoundaries() throws {
+        let terms = try VoiceTerms([.init(trigger: "git hub", replacement: "GitHub")])
+        var commits: [String] = []
+        var expected: [String] = []
+        let session = VoiceSession(terms: terms, onPreview: { _ in },
+            onCommit: { commits.append($0.text) }, onRequestFinalize: { _ in }, onFinish: { _ in })
+        let id = session.start()
+        for code in ["`/bin/echo git hub`", "``https://example.org/ `git hub` git hub``", "`git@example.org git hub`"] {
+            session.receiveFinal("请执行\(code)，再用 git hub", id: id)
+            expected.append("请执行\(code)，再用 GitHub")
+            session.receiveFinal("git hub\(code)git hub", id: id)
+            expected.append("GitHub\(code)GitHub")
+        }
+        for literal in ["https://github.com", "/tmp/a", "www.example.org"] {
+            session.receiveFinal("请看 git hub：\(literal)：git hub", id: id)
+            expected.append("请看 GitHub：\(literal)：GitHub")
+        }
+        session.receiveFinal("git hub<https://example.org/>git hub", id: id)
+        expected.append("GitHub<https://example.org/>GitHub")
+        session.stop(id: id)
+        session.finalized(id: id)
+        precondition(commits.count == expected.count)
+        let failures = zip(commits, expected).filter { $0 != $1 }
+        precondition(failures.isEmpty, "Unexpected protected boundaries \(failures)")
     }
 
     @MainActor private static func mailboxBoundaries() throws {

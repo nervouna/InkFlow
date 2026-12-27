@@ -165,8 +165,36 @@ struct VoiceTerms {
         for index in text.indices.dropFirst() {
             escaped[index] = !escaped[index - 1] && text[index - 1] == "\\"
         }
-        let separators = "，。、！？；（）「」『』“”‘’\""
-        let tokens = text.indices.split { !escaped[$0] && (text[$0].isWhitespace || separators.contains(text[$0])) }
+        let separators = "，。、！？；：（）<>「」『』“”‘’\""
+        func boundary(_ index: Int) -> Bool {
+            !escaped[index] && (text[index].isWhitespace || separators.contains(text[index]))
+        }
+        func mailboxSuffix(after end: Int) -> Bool {
+            for index in end..<text.count {
+                if text[index] == "@" { return true }
+                if boundary(index) || text[index] == "," || text[index] == "`" { break }
+            }
+            return false
+        }
+        var openingFence: Range<Int>?
+        let fences = text.indices.split { text[$0] != "`" }
+        for (index, run) in fences.enumerated() {
+            if let opening = openingFence {
+                guard opening.count == run.count else { continue }
+                openingFence = nil
+                let span = opening.lowerBound..<run.endIndex
+                if mailboxSuffix(after: run.endIndex), !span.contains(where: boundary) { continue }
+                protect(span)
+                continue
+            }
+            if mailboxSuffix(after: run.endIndex) {
+                guard let next = fences.dropFirst(index + 1).first,
+                      !boundary(next.startIndex - 1), !mailboxSuffix(after: next.endIndex) else { continue }
+            }
+            openingFence = run.startIndex..<run.endIndex
+        }
+        let code = protected
+        let tokens = text.indices.split { code[$0] || boundary($0) }
         for token in tokens {
             var inDomainLiteral = false
             for index in token.dropFirst() {
@@ -185,6 +213,9 @@ struct VoiceTerms {
                 if value.contains("@") { protectMailboxes(in: range) }
             }
         }
+        if let start = openingFence?.lowerBound, start == 0 || !protected[start] || !protected[start - 1] {
+            protect(start..<text.count)
+        }
         let quotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"]
         var openings = [Character: Int]()
         func finishLine(at end: Int) {
@@ -194,21 +225,9 @@ struct VoiceTerms {
             }
             openings.removeAll(keepingCapacity: true)
         }
-        var codeFence = 0
-        for index in text.indices {
+        for index in text.indices where !escaped[index] && !code[index] {
             let letter = text[index]
-            if letter == "`" {
-                if codeFence == 0 && protected[index] && index > 0 && protected[index - 1] { continue }
-                protected[index] = true
-                if index > 0 && text[index - 1] == letter { continue }
-                let width = text[index...].prefix(while: { $0 == letter }).count
-                if codeFence == 0 { codeFence = width }
-                else if codeFence == width { codeFence = 0 }
-            } else if codeFence != 0 {
-                protected[index] = true
-            } else if escaped[index] {
-                continue
-            } else if letter.isNewline {
+            if letter.isNewline {
                 finishLine(at: index)
             } else {
                 if let opening = openings.removeValue(forKey: letter) {
