@@ -1,0 +1,123 @@
+Backport of rime/librime e53a7687d1bd4c6ee579db46ad51f8cb5aa49992 by WhiredPlanck.
+Copyright (c) 2014, RIME Developers. BSD-3-Clause. See librime LICENSE.
+
+--- a/src/rime/dict/table.cc
++++ b/src/rime/dict/table.cc
+@@ -23,3 +23,3 @@
+
+-TableAccessor::TableAccessor(const Code& index_code,
++TableAccessor::TableAccessor(Code index_code,
+                              const List<table::Entry>* list,
+@@ -27,3 +27,3 @@
+                              double quality_len)
+-    : index_code_(index_code),
++    : index_code_(std::move(index_code)),
+       entries_(list->at.get()),
+@@ -33,3 +33,3 @@
+
+-TableAccessor::TableAccessor(const Code& index_code,
++TableAccessor::TableAccessor(Code index_code,
+                              const Array<table::Entry>* array,
+@@ -37,3 +37,3 @@
+                              double quality_len)
+-    : index_code_(index_code),
++    : index_code_(std::move(index_code)),
+       entries_(array->at),
+@@ -43,3 +43,3 @@
+
+-TableAccessor::TableAccessor(const Code& index_code,
++TableAccessor::TableAccessor(Code index_code,
+                              const table::TailIndex* code_map,
+@@ -47,3 +47,3 @@
+                              double quality_len)
+-    : index_code_(index_code),
++    : index_code_(std::move(index_code)),
+       long_entries_(code_map->at),
+@@ -184,3 +184,7 @@
+
+-inline static Code add_syllable(Code code, SyllableId syllable_id) {
++static Code MakeIndexCode(const TableQueryCode& index_code,
++                          SyllableId syllable_id) {
++  Code code;
++  code.reserve(index_code.size() + 1);
++  code.assign(index_code.begin(), index_code.end());
+   code.push_back(syllable_id);
+@@ -199,3 +203,3 @@
+     auto node = &lv1_index_->at[syllable_id];
+-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
++    return TableAccessor(MakeIndexCode(index_code_, syllable_id), &node->entries,
+                          credibility, quality_len);
+@@ -208,4 +212,4 @@
+       return TableAccessor();
+-    return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
+-                         credibility, quality_len);
++    return TableAccessor(MakeIndexCode(index_code_, syllable_id),
++                         &node->entries, credibility, quality_len);
+   } else if (level_ == 3) {
+@@ -213,3 +217,6 @@
+       return TableAccessor();
+-    return TableAccessor(index_code_, lv4_index_, credibility, quality_len);
++    Code code;
++    code.reserve(index_code_.size());
++    code.assign(index_code_.begin(), index_code_.end());
++    return TableAccessor(std::move(code), lv4_index_, credibility, quality_len);
+   }
+--- a/src/rime/dict/table.h
++++ b/src/rime/dict/table.h
+@@ -11,2 +11,3 @@
+ #include <cstring>
++#include <boost/container/small_vector.hpp>
+ #include <rime/common.h>
+@@ -106,3 +107,3 @@
+   TableAccessor() = default;
+-  TableAccessor(const Code& index_code,
++  TableAccessor(Code index_code,
+                 const List<table::Entry>* entries,
+@@ -110,3 +111,3 @@
+                 double quality_len = 0.0);
+-  TableAccessor(const Code& index_code,
++  TableAccessor(Code index_code,
+                 const Array<table::Entry>* entries,
+@@ -114,3 +115,3 @@
+                 double quality_len = 0.0);
+-  TableAccessor(const Code& index_code,
++  TableAccessor(Code index_code,
+                 const table::TailIndex* code_map,
+@@ -142,2 +143,11 @@
+
++// A query walks at most Code::kIndexCodeMaxLength levels plus the tail lookup,
++// and every level pushes one entry. Copies of a TableQuery (one per queued
++// branch) therefore stay inline instead of allocating.
++template <class T>
++using TableQueryStack =
++    boost::container::small_vector<T, Code::kIndexCodeMaxLength + 1>;
++
++using TableQueryCode = TableQueryStack<SyllableId>;
++
+ struct SyllableGraph;
+@@ -176,6 +186,6 @@
+   size_t level_ = 0;
+-  Code index_code_;
+-  vector<double> credibility_;
+-  vector<double> quality_len_;
+-  vector<size_t> last_pos_;
++  TableQueryCode index_code_;
++  TableQueryStack<double> credibility_;
++  TableQueryStack<double> quality_len_;
++  TableQueryStack<size_t> last_pos_;
+
+--- a/src/rime/dict/user_dictionary.cc
++++ b/src/rime/dict/user_dictionary.cc
+@@ -10,2 +10,3 @@
+ #include <boost/algorithm/string.hpp>
++#include <boost/container/small_vector.hpp>
+ #include <boost/scope_exit.hpp>
+@@ -31,4 +32,6 @@
+   Code code;
+-  vector<double> credibility;
+-  vector<double> quality_len;
++  // Depth is bounded by the input, but phrase queries cap it at 5 syllables;
++  // 8 keeps the common case inline and spills to the heap beyond that.
++  boost::container::small_vector<double, 8> credibility;
++  boost::container::small_vector<double, 8> quality_len;
+   hash_map<int, DictEntryList> query_result;
