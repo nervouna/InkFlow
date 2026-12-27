@@ -25,7 +25,8 @@ enum IFPrecedingText {
             if let markedLength, mark.length != markedLength { return nil }
             anchor = mark.location
         } else {
-            guard mark.length == 0 else { return nil }
+            let unmarked = mark.location >= 0 && mark.length == 0
+            guard unmarked || mark == NSRange(location: NSNotFound, length: NSNotFound) else { return nil }
             anchor = selection.location
         }
         guard anchor > 0 else { return "" }
