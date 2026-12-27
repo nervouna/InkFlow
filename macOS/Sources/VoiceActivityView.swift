@@ -12,13 +12,22 @@ final class VoiceActivityView: NSView {
     private(set) var bars: [CGFloat] = []
     private(set) var phase: CGFloat = 0
     private var meter: VoiceLevelMeter?
+    private var motionObserver: NotificationCenter.ObservationToken?
+    private var readReduceMotion: (() -> Bool)?
     private lazy var microphone = NSImage(systemSymbolName: "mic", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
     private lazy var sparkle = NSImage(systemSymbolName: "sparkle", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(paletteColors: [.systemIndigo]))
 
-    func show(_ activity: VoiceActivity,
-              reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+    isolated
+    deinit {
+        timer?.invalidate()
+    }
+
+    func show(
+        _ activity: VoiceActivity,
+        reduceMotion: @autoclosure @escaping () -> Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    ) {
         reset()
         isHidden = false
         setAccessibilityElement(true)
@@ -30,9 +39,27 @@ final class VoiceActivityView: NSView {
             setAccessibilityLabel("等待音频输入")
         case .polishing:
             setAccessibilityLabel("正在润色")
-            if reduceMotion { return }
         }
-        let timer = Timer(timeInterval: reduceMotion ? 0.2 : 1 / 24, repeats: true) { [weak self] timer in
+        readReduceMotion = reduceMotion
+        let workspace = NSWorkspace.shared
+        motionObserver = workspace.notificationCenter.addObserver(
+            of: workspace, for: .accessibilityDisplayOptionsDidChange
+        ) { [weak self] _ in
+            self?.updateMotion()
+        }
+        updateMotion()
+    }
+
+    private func updateMotion() {
+        guard let motionObserver, let readReduceMotion else { return }
+        let reduceMotion = readReduceMotion()
+        guard motionObserver == self.motionObserver else { return }
+        let interval = reduceMotion ? 0.2 : 1.0 / 24
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        timer = nil
+        if reduceMotion && meter == nil { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             let source = ObjectIdentifier(timer)
             MainActor.assumeIsolated {
@@ -51,6 +78,8 @@ final class VoiceActivityView: NSView {
     }
 
     private func reset() {
+        motionObserver = nil
+        readReduceMotion = nil
         timer?.invalidate()
         timer = nil
         meter = nil
