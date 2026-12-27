@@ -59,6 +59,8 @@ struct ControllerTests {
         try IFEngine.start(shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFStubHeadlessControllerFramework()
         contextReading()
+        closingParentheses(settings: isolated.settings)
+        try documentContext(settings: isolated.settings)
         runCases(settings: isolated.settings)
         inputSettings(settings: isolated.settings)
         leftShiftSwitching(settings: isolated.settings)
@@ -72,6 +74,8 @@ struct ControllerTests {
         contextReranking(settings: isolated.settings)
         compositionKeys()
         forgetCandidate()
+        deleteSyllable()
+        try pairedPunctuation()
         try deliveryAndRecovery(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         try inputLifecycleDiagnostics(settings: isolated.settings, shared: CommandLine.arguments[1], user: CommandLine.arguments[2])
         IFEngine.stop()
@@ -725,13 +729,13 @@ struct ControllerTests {
         var secure = false
         reentrant.onSelectedRange = { secure = true }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty)
+                                   secureInput: { secure }) == nil)
         check(reentrant.markedRangeReads == 0 && reentrant.requests.isEmpty,
               "A secure transition in selectedRange blocks later marked-range and string reads")
         secure = false; reentrant.onSelectedRange = nil
         reentrant.onMarkedRange = { secure = true }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty)
+                                   secureInput: { secure }) == nil)
         check(reentrant.requests.isEmpty,
               "A secure transition in markedRange blocks the later string read")
         secure = false; reentrant.onMarkedRange = nil
@@ -740,7 +744,7 @@ struct ControllerTests {
             return ("前缀", range)
         }
         check(IFPrecedingText.read(from: reentrant, ownsMarkedText: false,
-                                   secureInput: { secure }).isEmpty,
+                                   secureInput: { secure }) == nil,
               "Text returned while secure input activates is discarded")
         print("PASS context reading: bounded UTF-16, emoji, selection, owned/foreign marks, adjusted/unmodified/malformed ranges, nil/unavailable/secure clients")
     }
@@ -1067,7 +1071,8 @@ struct ControllerTests {
         }
 
         check(controller.handle(backspace, client: client) && engine.qualitySnapshot().rawInput == "tianq", "forget: plain Backspace deletes a letter")
-        for (name, flags) in [("Control", NSEvent.ModifierFlags.control), ("Option", .option), ("Command", .command),
+        for (name, flags) in [("Control", NSEvent.ModifierFlags.control), ("Command", .command),
+                              ("Shift-Option", [.shift, .option]),
                               ("Shift-Control", [.shift, .control])] {
             let (chord, chordClient) = session()
             typeKeys(chord, chordClient, "tianqi")

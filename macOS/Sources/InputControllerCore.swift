@@ -11,6 +11,8 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
     }()
     private var modeModifierArmed: ShortcutBinding?
     private var selectionKeyCount: Int?
+    private var syllableDeletePress: NSEvent?
+    weak var rankingClient: AnyObject?
 
     nonisolated override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask(arrayLiteral: .keyDown, .keyUp, .flagsChanged).rawValue)
@@ -81,6 +83,31 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         return true
     }
 
+    private func deleteSyllable(_ event: NSEvent, client sender: IMKTextInput?, capturedAt: TimeInterval) -> Bool {
+        guard let sender, sender as AnyObject === client() as AnyObject? else { return false }
+        guard ownsMarkedText else { return syllableDeletePress != nil }
+        if !event.isARepeat { syllableDeletePress = event }
+        guard let press = syllableDeletePress, !secureInput(), let engine, engine.available else { return true }
+        let state = engine.snapshot()
+        guard state.cursor > 0, !state.candidates.isEmpty,
+              state.preedit == deliveredPreedit else { return true }
+        func stillOwned() -> Bool {
+            syllableDeletePress === press && ownsMarkedText && self.engine === engine
+                && engine.available && !secureInput()
+        }
+        let mark = sender.markedRange()
+        guard stillOwned(), mark.length == state.preedit.utf16.count, mark.location >= 0,
+              mark.location < Int.max - mark.length else { return true }
+        let selection = NSRange(location: mark.location + state.cursor, length: 0)
+        _ = refreshWithInputDiagnostics(sender) {
+            guard stillOwned(), sender.selectedRange() == selection,
+                  stillOwned(), sender.markedRange() == mark,
+                  stillOwned(), engine.snapshot() == state else { return false }
+            return engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt)
+        }
+        return true
+    }
+
     override func applySettings() {
         engine?.setConfiguration(candidateCount: settings.candidateCount, customPhrases: settings.customPhrases,
                                  inputPreferences: settings.inputPreferences)
@@ -105,10 +132,13 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         _ = refreshWithInputDiagnostics(client)
     }
 
-    private func refreshWithInputDiagnostics(_ client: IMKTextInput?) -> InputDeliveryDiagnostic {
+    private func refreshWithInputDiagnostics(_ client: IMKTextInput?, fromKey: Bool = false,
+                                             punctuation: PairedPunctuation? = nil,
+                                             syllableEdit: (() -> Bool)? = nil) -> InputDeliveryDiagnostic {
         var delivery = InputDeliveryDiagnostic(clientPresent: client != nil, commitInsertion: false,
                                                markedTextUpdate: false, markedTextClear: false)
         guard !voice.blocksRime else { return delivery }
+        let revision = inputRevision
         let previousPreeditCount = deliveredPreedit.count
         observeQualityVisibility()
         ai.beginRefresh(client: client)
@@ -116,8 +146,18 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let deliveringEngine = engine
         deliveringEngine?.beginDelivery()
         defer { deliveringEngine?.endDelivery() }
-        associateQualityClient(client)
-        let commit = engine?.takeCommit(recordQuality: false) ?? ""
+        if !fromKey { associateQualityClient(client) }
+        guard revision == inputRevision else { return delivery }
+        var commit: String
+        if let syllableEdit {
+            guard syllableEdit() else { return delivery }
+            commit = ""
+        } else {
+            commit = engine?.takeCommit(recordQuality: false) ?? ""
+        }
+        if let punctuation, !commit.isEmpty, !secureInput() {
+            commit = punctuation.replacingDelimiter(in: commit)
+        }
         if !commit.isEmpty {
             let insertion = inputDiagnostics.insertionBegan(clientPresent: client != nil)
             ownsMarkedText = false
@@ -127,11 +167,14 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
                                                markedTextUpdate: false, markedTextClear: false)
             client?.insertText(commit, replacementRange: NSRange(location: NSNotFound, length: 0))
             inputDiagnostics.insertionFinished(insertion, clientPresent: client != nil)
+            guard revision == inputRevision else { return delivery }
         }
         if !commit.isEmpty || qualityInsertionDepth == 0 {
             engine?.qualityRecorder?.commitDrained(commit, insertionIssued: !commit.isEmpty && client != nil,
-                                                  clientID: client?.uniqueClientIdentifierString())
+                                                  clientID: syllableEdit == nil
+                                                      ? client?.uniqueClientIdentifierString() : nil)
         }
+        guard revision == inputRevision else { return delivery }
         let state = engine?.snapshot() ?? EngineSnapshot()
         if state.preedit.isEmpty, previousPreeditCount > 0 { engine?.applyConfigurationIfIdle() }
         if !state.preedit.isEmpty {
@@ -151,6 +194,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             client?.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
                                   replacementRange: NSRange(location: NSNotFound, length: 0))
         }
+        guard revision == inputRevision else { return delivery }
         if settings.thunderMode {
             if !commit.isEmpty {
                 thunderPresentation?.burst(.commit, client: client, characterIndex: 0)
@@ -172,12 +216,19 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         nonisolated(unsafe) let callbackEvent = event
         nonisolated(unsafe) let callbackClient = sender
         return MainActor.assumeIsolated {
-            let firstKey = callbackEvent?.type == .keyDown ? inputDiagnostics.beginFirstKey() : nil
+            let keyDown = callbackEvent?.type == .keyDown
+            if keyDown { inputRevision &+= 1 }
+            let revision = inputRevision
+            let firstKey = keyDown ? inputDiagnostics.beginFirstKey() : nil
             @MainActor func finishFirstKey(_ handled: Bool, _ reason: InputDiagnosticReason,
                                            delivery: InputDeliveryDiagnostic? = nil) -> Bool {
                 inputDiagnostics.finishFirstKey(firstKey, outcome: handled ? .handled : .passThrough,
                                                 reason: reason, delivery: delivery)
                 return handled
+            }
+            if syllableDeletePress != nil, let event = callbackEvent,
+               (event.type == .keyUp && event.keyCode == kVK_Delete) || (event.type == .keyDown && !event.isARepeat) {
+                syllableDeletePress = nil
             }
             if let event = callbackEvent, event.type == .flagsChanged {
                 VoiceDiagnostics.modifierArrival(keyCode: event.keyCode, flags: event.modifierFlags.rawValue)
@@ -206,6 +257,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             }
             let entered = qualityClock.monotonic()
             let secureInput = secureInput()
+            validateRankingContext(client: callbackClient as? IMKTextInput, secure: secureInput)
             if let callbackEvent, callbackEvent.type == .flagsChanged {
                 associateQualityClient(callbackClient as? IMKTextInput)
                 engine?.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
@@ -216,6 +268,14 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             ai.validate()
             if let callbackEvent, handleControlShortcut(callbackEvent, client: callbackClient as? IMKTextInput, capturedAt: entered) {
                 return finishFirstKey(true, .controlShortcut)
+            }
+            if let event = callbackEvent, event.type == .keyDown, event.keyCode == kVK_Delete {
+                let flags = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
+                if flags == .option {
+                    let handled = deleteSyllable(event, client: callbackClient as? IMKTextInput, capturedAt: entered)
+                    return finishFirstKey(handled, .rime)
+                }
+                if event.isARepeat && syllableDeletePress != nil { return finishFirstKey(true, .rime) }
             }
             if let callbackEvent, callbackEvent.type == .keyDown, callbackEvent.keyCode == 48, callbackEvent.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                ai.acceptSuggestion(callbackEvent, client: callbackClient as? IMKTextInput, entered: entered) {
@@ -238,23 +298,28 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             guard let callbackEvent, callbackEvent.type == .keyDown else { return false }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .routing)
             inputDiagnostics.engineAvailability(true)
-            associateQualityClient(callbackClient as? IMKTextInput)
+            let client = callbackClient as? IMKTextInput
+            associateQualityClient(client)
+            guard revision == inputRevision else { return finishFirstKey(true, .rime) }
             engine.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
-            IFInputRankingContext.prepareForKey(engine, client: callbackClient as? IMKTextInput,
-                                                ownsMarkedText: ownsMarkedText, secureInput: self.secureInput)
+            let punctuation = secureInput ? nil : prepareRankingContext(engine, client: client, event: callbackEvent)
+            guard revision == inputRevision else { return finishFirstKey(true, .rime) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .context)
             let handled = engine.event(callbackEvent, capturedAt: entered)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .rime)
             if !handled && !engine.snapshot().preedit.isEmpty { engine.commit(capturedAt: entered) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .commit)
-            let delivery = refreshWithInputDiagnostics(callbackClient as? IMKTextInput)
+            let delivery = refreshWithInputDiagnostics(client, fromKey: true, punctuation: handled ? punctuation : nil)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .refresh)
             return finishFirstKey(handled, .rime, delivery: delivery)
         }
     }
 
     nonisolated override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated { modeModifierArmed = nil }
+        MainActor.assumeIsolated {
+            modeModifierArmed = nil
+            syllableDeletePress = nil
+        }
         super.deactivateServer(sender)
     }
 
@@ -267,7 +332,9 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         MainActor.assumeIsolated {
             guard !voice.blocksRime, !ai.isAccepting, !updating, let text, let index = strings.firstIndex(of: text) else { return }
             let entered = qualityClock.monotonic()
-            associateQualityClient(client())
+            let activeClient = client()
+            validateRankingContext(client: activeClient, secure: secureInput())
+            associateQualityClient(activeClient)
             observeQualityVisibility(at: entered)
             engine?.select(index, trigger: .panel, ambiguousText: strings.filter { $0 == text }.count > 1,
                            capturedAt: entered)
@@ -279,9 +346,11 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let text = candidate?.string
         MainActor.assumeIsolated {
             guard !voice.blocksRime, !ai.isAccepting, !updating, let text, let index = strings.firstIndex(of: text) else { return }
+            let activeClient = client()
+            validateRankingContext(client: activeClient, secure: secureInput())
             observeQualityVisibility()
             engine?.highlight(index)
-            refresh(client())
+            refresh(activeClient)
         }
     }
 
@@ -296,6 +365,7 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             let entered = qualityClock.monotonic()
             ai.invalidate(.commit)
             let activeClient = (callbackClient as? IMKTextInput) ?? client()
+            validateRankingContext(client: activeClient, secure: secureInput())
             associateQualityClient(activeClient)
             observeQualityVisibility(at: entered)
             engine?.commit(capturedAt: entered)

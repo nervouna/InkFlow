@@ -3,6 +3,8 @@
 #include <rime_api.h>
 #include <rime/context.h>
 #include <rime/filter.h>
+#include <rime/gear/translator_commons.h>
+#include <rime/key_table.h>
 #include <rime/menu.h>
 #include <rime/registry.h>
 #include <rime/service.h>
@@ -33,6 +35,23 @@ std::shared_ptr<rime::Menu> current_menu(uintptr_t id) {
   if (!session || !session->context()) return {};
   const auto& composition = session->context()->composition();
   return composition.empty() ? nullptr : composition.back().menu;
+}
+
+bool delete_syllable(uintptr_t id) {
+  auto session = rime::Service::instance().GetSession(id);
+  auto context = session ? session->context() : nullptr;
+  if (!context || !context->IsComposing()) return false;
+  const auto caret = context->caret_pos();
+  const auto boundary = context->composition().GetConfirmedPosition();
+  if (caret <= boundary) return false;
+  auto candidate = context->GetSelectedCandidate();
+  if (!candidate) return false;
+  auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(candidate));
+  if (!phrase) return false;
+  const auto spans = phrase->spans();
+  if (spans.end() != caret) return false;
+  const auto stop = spans.PreviousStop(caret);
+  return stop >= boundary && stop < caret && context->PopInput(caret - stop);
 }
 
 class ContextPromotion final : public rime::Filter {
@@ -150,7 +169,11 @@ extern "C" int ifp_session_destroy(uintptr_t session) {
 extern "C" int ifp_process_key(uintptr_t session, int key, int modifiers, int* handled) {
   try {
     if (!api()->find_session(session)) return -2;
-    *handled = api()->process_key(session, key, modifiers) ? 1 : 0;
+    if (key == XK_BackSpace && modifiers == kAltMask) {
+      *handled = delete_syllable(session);
+    } else {
+      *handled = api()->process_key(session, key, modifiers) ? 1 : 0;
+    }
     return 0;
   } catch (...) { return -3; }
 }
