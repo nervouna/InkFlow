@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BUILD = ROOT / 'build/portable'
 PREFIX = BUILD / 'prefix'
+RIME_PATCH = HERE / 'native/librime-table.patch'
 
 
 def deployment_target():
@@ -44,13 +45,18 @@ def dependencies(lock, sources, cmake):
             raise RuntimeError(f'Checksum mismatch: {archive}')
         dest = sources / name
         stamp = dest / '.inkflow-source'
-        if not stamp.exists() or stamp.read_text() != item['sha256']:
+        source_key = item['sha256'] + item.get('patch_sha256', '')
+        if not stamp.exists() or stamp.read_text() != source_key:
             for stale in (dest, PREFIX, *BUILD.glob('cmake-*')):
                 if stale.exists():
                     shutil.rmtree(stale)
             dest.mkdir()
             run('tar', '-xf', archive, '-C', dest, '--strip-components=1')
-            stamp.write_text(item['sha256'])
+            if name == 'rime':
+                if RIME_PATCH.stat().st_size == 0:
+                    raise RuntimeError(f'Empty patch: {RIME_PATCH}')
+                run('patch', '-f', '-F', '0', '-p1', '-i', RIME_PATCH, cwd=dest)
+            stamp.write_text(source_key)
     plugin = sources / 'rime/plugins/lua'
     if not plugin.exists():
         plugin.symlink_to(sources / 'rime-lua', target_is_directory=True)
@@ -87,6 +93,7 @@ def main():
     if target:
         os.environ['MACOSX_DEPLOYMENT_TARGET'] = target
     lock = json.loads((HERE / 'native-sources.lock.json').read_text())
+    lock['rime']['patch_sha256'] = digest(RIME_PATCH)
     sources = BUILD / 'sources'
     sources.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(json.dumps([lock, digest(Path(__file__)), target, sys.platform, os.uname().machine])
