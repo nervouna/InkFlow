@@ -132,7 +132,8 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         _ = refreshWithInputDiagnostics(client)
     }
 
-    private func refreshWithInputDiagnostics(_ client: IMKTextInput?,
+    private func refreshWithInputDiagnostics(_ client: IMKTextInput?, event: NSEvent? = nil,
+                                             precedingText: String = "",
                                              syllableEdit: (() -> Bool)? = nil) -> InputDeliveryDiagnostic {
         var delivery = InputDeliveryDiagnostic(clientPresent: client != nil, commitInsertion: false,
                                                markedTextUpdate: false, markedTextClear: false)
@@ -144,13 +145,19 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         let deliveringEngine = engine
         deliveringEngine?.beginDelivery()
         defer { deliveringEngine?.endDelivery() }
-        associateQualityClient(client)
-        let commit: String
+        if event == nil { associateQualityClient(client) }
+        var commit: String
         if let syllableEdit {
             guard syllableEdit() else { return delivery }
             commit = ""
         } else {
             commit = engine?.takeCommit(recordQuality: false) ?? ""
+        }
+        if !precedingText.isEmpty, commit == "）", let event, event.characters == ")",
+           event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
+           engine?.asciiMode == false, engine?.inputPreferences?[.englishPunctuation] == false,
+           IFPrecedingText.needsASCIIParenthesis(after: precedingText), !secureInput() {
+            commit = ")"
         }
         if !commit.isEmpty {
             let insertion = inputDiagnostics.insertionBegan(clientPresent: client != nil)
@@ -286,15 +293,16 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             guard let callbackEvent, callbackEvent.type == .keyDown else { return false }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .routing)
             inputDiagnostics.engineAvailability(true)
-            associateQualityClient(callbackClient as? IMKTextInput)
+            let client = callbackClient as? IMKTextInput
+            associateQualityClient(client)
             engine.qualityRecorder?.setTimingCaptureEnabled(!secureInput)
-            if !secureInput { prepareRankingContext(engine, client: callbackClient as? IMKTextInput) }
+            let precedingText = secureInput ? "" : prepareRankingContext(engine, client: client)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .context)
             let handled = engine.event(callbackEvent, capturedAt: entered)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .rime)
             if !handled && !engine.snapshot().preedit.isEmpty { engine.commit(capturedAt: entered) }
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .commit)
-            let delivery = refreshWithInputDiagnostics(callbackClient as? IMKTextInput)
+            let delivery = refreshWithInputDiagnostics(client, event: callbackEvent, precedingText: precedingText)
             inputDiagnostics.checkpointFirstKey(firstKey, stage: .refresh)
             return finishFirstKey(handled, .rime, delivery: delivery)
         }

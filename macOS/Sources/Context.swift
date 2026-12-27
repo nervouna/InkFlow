@@ -40,6 +40,24 @@ enum IFPrecedingText {
         return String(decoding: units[..<end], as: UTF16.self)
     }
 
+    static func needsASCIIParenthesis(after text: String) -> Bool {
+        var expected: [Character] = []
+        var remaining = limit
+        for character in text.reversed() {
+            remaining -= character.utf16.count
+            if remaining < 0 || character.isNewline { break }
+            switch character {
+            case ")": expected.append("(")
+            case "）": expected.append("（")
+            case "(", "（":
+                guard let opener = expected.popLast() else { return character == "(" }
+                guard opener == character else { return false }
+            default: continue
+            }
+        }
+        return false
+    }
+
     private static func valid(_ range: NSRange) -> Bool {
         range.location >= 0 && range.location != NSNotFound && range.length >= 0 &&
         range.length != NSNotFound && range.length <= Int.max - range.location

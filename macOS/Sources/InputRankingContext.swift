@@ -8,10 +8,11 @@ extension InkFlowInputController {
         }
     }
 
-    func prepareRankingContext(_ engine: IFEngine, client: IMKTextInput?) {
-        guard engine.snapshot().preedit.isEmpty else { return }
+    func prepareRankingContext(_ engine: IFEngine, client: IMKTextInput?) -> String {
+        guard engine.snapshot().preedit.isEmpty else { return "" }
         rankingClient = client as AnyObject?
         let prefix = IFPrecedingText.read(from: client, ownsMarkedText: ownsMarkedText, secureInput: secureInput)
         engine.startDocumentContextPreservingFirst(prefix)
+        return prefix
     }
 }
