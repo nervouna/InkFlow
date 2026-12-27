@@ -82,44 +82,88 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
         return true
     }
 
-    private func deleteSyllable(_ event: NSEvent, client sender: IMKTextInput?, capturedAt: TimeInterval) -> Bool {
-        guard ownsMarkedText else { return syllableDeletePress != nil }
-        guard let sender, sender as AnyObject === client() as AnyObject? else { return true }
+    private func deleteSyllable(_ event: NSEvent, client sender: IMKTextInput?, capturedAt: TimeInterval,
+                                attempt: IFInputLifecycleDiagnostics.SyllableDeleteAttempt) -> Bool {
+        func consume(_ reason: InputDiagnosticReason) -> Bool {
+            attempt.reason = reason
+            return true
+        }
+        guard ownsMarkedText else {
+            let held = syllableDeletePress != nil
+            attempt.reason = held ? .heldRepeat : .idle
+            return held
+        }
+        guard let sender else { return consume(.clientMissing) }
+        guard sender as AnyObject === client() as AnyObject? else { return consume(.clientMismatch) }
         if !event.isARepeat { syllableDeletePress = event }
         let revision = inputRevision
-        guard let press = syllableDeletePress, !secureInput(), let engine, engine.available else { return true }
+        guard let press = syllableDeletePress else { return consume(.unarmedRepeat) }
+        guard !secureInput() else { return consume(.secureInput) }
+        guard let engine else { return consume(.engineMissing) }
+        guard engine.available else { return consume(.engineUnavailable) }
         let state = engine.snapshot()
-        guard state.cursor > 0, !state.candidates.isEmpty,
-              state.preedit == deliveredPreedit else { return true }
+        guard state.cursor > 0 else { return consume(.noPreviousSpan) }
+        guard !state.candidates.isEmpty else { return consume(.noCandidate) }
+        guard state.preedit == deliveredPreedit else { return consume(.stalePreedit) }
+        func skipEdit(_ reason: InputDiagnosticReason) -> Bool {
+            attempt.reason = reason
+            return false
+        }
         func stillOwned() -> Bool {
-            inputRevision == revision && syllableDeletePress === press && ownsMarkedText && self.engine === engine
-                && engine.available && !secureInput()
+            guard inputRevision == revision else { return skipEdit(.reentered) }
+            guard syllableDeletePress === press, ownsMarkedText, self.engine === engine else {
+                return skipEdit(.ownershipLost)
+            }
+            guard engine.available else { return skipEdit(.engineUnavailable) }
+            guard !secureInput() else { return skipEdit(.secureInput) }
+            return true
         }
         let mark = sender.markedRange()
-        guard stillOwned(), mark.length == state.preedit.utf16.count, mark.location >= 0,
-              mark.location < Int.max - mark.length else { return true }
+        guard stillOwned() else { return true }
+        guard mark.length == state.preedit.utf16.count, mark.location >= 0,
+              mark.location < Int.max - mark.length else { return consume(.invalidMark) }
         let caret = NSRange(location: mark.location + state.cursor, length: 0)
         let selection = sender.selectedRange()
-        guard stillOwned(), selection == caret || selection == mark else { return true }
+        guard stillOwned() else { return true }
+        guard selection == caret || selection == mark else { return consume(.selectionMismatch) }
         func rangesMatch() -> Bool {
-            stillOwned() && sender.selectedRange() == selection && stillOwned()
-                && sender.markedRange() == mark && stillOwned()
+            guard stillOwned() else { return false }
+            guard sender.selectedRange() == selection else { return skipEdit(.selectionChanged) }
+            guard stillOwned() else { return false }
+            guard sender.markedRange() == mark else { return skipEdit(.markChanged) }
+            return stillOwned()
         }
-        _ = refreshWithInputDiagnostics(sender) {
+        attempt.reason = .voiceBlocked
+        let delivery = refreshWithInputDiagnostics(sender) {
             guard rangesMatch() else { return false }
+            var path = InputDiagnosticReason.caret
             if selection == mark {
                 var actual = mark
                 let text = sender.string(from: mark, actualRange: &actual)
                 guard rangesMatch() else { return false }
                 if let text {
-                    guard actual == mark, text.utf16.elementsEqual(state.preedit.utf16) else { return false }
+                    guard actual == mark, text.utf16.elementsEqual(state.preedit.utf16) else {
+                        return skipEdit(.markTextConflict)
+                    }
+                    path = .verifiedSelection
                 } else {
-                    guard actual == NSRange(location: 0, length: 0),
-                          self.rankingClient === sender as AnyObject else { return false }
+                    guard actual == NSRange(location: 0, length: 0) else { return skipEdit(.markTextUnavailable) }
+                    guard self.rankingClient === sender as AnyObject else { return skipEdit(.clientBindingLost) }
+                    path = .omittedComposition
                 }
             }
-            guard engine.snapshot() == state else { return false }
-            return engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt)
+            guard engine.snapshot() == state else { return skipEdit(.stateChanged) }
+            attempt.path = path
+            guard engine.input(0xff08, modifiers: 8, isRepeat: event.isARepeat, capturedAt: capturedAt) else {
+                return skipEdit(.rimeDeclined)
+            }
+            attempt.reason = .deliveryInterrupted
+            return true
+        }
+        attempt.delivery = delivery
+        if delivery.markedTextClear { return consume(.clearIssued) }
+        if delivery.markedTextUpdate {
+            return consume(deliveredPreedit == state.preedit ? .rimeUnchanged : .markIssued)
         }
         return true
     }
@@ -236,11 +280,23 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             if keyDown { inputRevision &+= 1 }
             let revision = inputRevision
             let firstKey = keyDown ? inputDiagnostics.beginFirstKey() : nil
+            let deletion: IFInputLifecycleDiagnostics.SyllableDeleteAttempt?
+            if keyDown, let event = callbackEvent, event.keyCode == kVK_Delete,
+               event.modifierFlags.intersection([.shift, .control, .option, .command, .function]) == .option {
+                deletion = inputDiagnostics.beginSyllableDelete(isRepeat: event.isARepeat, firstKey: firstKey)
+            } else {
+                deletion = nil
+            }
             @MainActor func finishFirstKey(_ handled: Bool, _ reason: InputDiagnosticReason,
                                            delivery: InputDeliveryDiagnostic? = nil) -> Bool {
                 inputDiagnostics.finishFirstKey(firstKey, outcome: handled ? .handled : .passThrough,
                                                 reason: reason, delivery: delivery)
+                deletion?.finish(handled: handled, route: reason)
                 return handled
+            }
+            if let deletion, revision != inputRevision {
+                deletion.reason = .reentered
+                return finishFirstKey(true, .rime)
             }
             if syllableDeletePress != nil, let event = callbackEvent,
                (event.type == .keyUp && event.keyCode == kVK_Delete) || (event.type == .keyDown && !event.isARepeat) {
@@ -285,13 +341,17 @@ final class InkFlowInputController: IFInputControllerShell, @unchecked Sendable 
             if let callbackEvent, handleControlShortcut(callbackEvent, client: callbackClient as? IMKTextInput, capturedAt: entered) {
                 return finishFirstKey(true, .controlShortcut)
             }
-            if let event = callbackEvent, event.type == .keyDown, event.keyCode == kVK_Delete {
-                let flags = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
-                if flags == .option {
-                    let handled = deleteSyllable(event, client: callbackClient as? IMKTextInput, capturedAt: entered)
-                    return finishFirstKey(handled, .rime)
+            if let deletion, let event = callbackEvent {
+                let handled = deleteSyllable(event, client: callbackClient as? IMKTextInput, capturedAt: entered,
+                                             attempt: deletion)
+                if revision != inputRevision {
+                    deletion.reason = deletion.path == nil ? .reentered : .deliveryInterrupted
                 }
-                if event.isARepeat && syllableDeletePress != nil { return finishFirstKey(true, .rime) }
+                return finishFirstKey(handled, .rime)
+            }
+            if syllableDeletePress != nil, keyDown, let event = callbackEvent,
+               event.keyCode == kVK_Delete, event.isARepeat {
+                return finishFirstKey(true, .rime)
             }
             if let callbackEvent, callbackEvent.type == .keyDown, callbackEvent.keyCode == 48, callbackEvent.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
                ai.acceptSuggestion(callbackEvent, client: callbackClient as? IMKTextInput, entered: entered) {

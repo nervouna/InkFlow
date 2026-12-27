@@ -6,6 +6,7 @@ enum InputDiagnosticEvent: String, DiagnosticLabel {
     case controllerCreated, controllerReleased
     case activationReady, activationSkipped
     case firstKeyEntered, firstKeyCheckpoint, firstKeyCompleted
+    case syllableDeleteEntered, syllableDeleteRime, syllableDeleteCompleted
     case deactivationEntered, deactivationBeforeSuper, deactivationAfterSuper, deactivationFinished
     case compositionBegan, compositionEnded, insertionIssued, insertionReturned, engineUnavailable
 }
@@ -19,6 +20,12 @@ enum InputDiagnosticReason: String, DiagnosticLabel {
     case voiceDeliveringHandled, voiceDeliveringPassThrough, voiceHandled
     case aiAccepting, controlShortcut, aiSuggestionAccepted
     case committed, cleared, deactivated, clientMissing, reactivated, teardown
+    case press, repeatPress, idle, heldRepeat, unarmedRepeat, clientMismatch, secureInput
+    case noPreviousSpan, noCandidate, stalePreedit, invalidMark, selectionMismatch
+    case reentered, ownershipLost, selectionChanged, markChanged, stateChanged, voiceBlocked
+    case markTextUnavailable, markTextConflict, clientBindingLost
+    case caret, verifiedSelection, omittedComposition
+    case rimeDeclined, rimeUnchanged, markIssued, clearIssued, deliveryInterrupted
 }
 
 struct InputDeliveryDiagnostic: Sendable {
@@ -44,6 +51,13 @@ struct InputDiagnosticRecord: Sendable {
     var markedTextUpdate: Bool? = nil
     var markedTextClear: Bool? = nil
 
+    var correlation: UUID? {
+        switch event {
+        case .syllableDeleteEntered, .syllableDeleteRime, .syllableDeleteCompleted: key
+        default: composition ?? key ?? activation
+        }
+    }
+
     var message: String {
         var fields = ["event=\(event.rawValue)", "reason=\(reason.rawValue)",
                       "controller=\(controller.uuidString)"]
@@ -67,10 +81,12 @@ enum InputDiagnostics {
     @TaskLocal static var observe: (@Sendable (InputDiagnosticRecord) -> Void)?
 
     static func write(_ record: InputDiagnosticRecord) {
+        let begins = record.event == .insertionIssued || record.event == .compositionBegan
+            || record.event == .syllableDeleteEntered
         let outcome: LocalDiagnosticEvent.Outcome = record.outcome.flatMap { .init(rawValue: $0.rawValue) }
-            ?? (record.event == .insertionIssued || record.event == .compositionBegan ? .begin : .completed)
+            ?? (begins ? .begin : .completed)
         LocalDiagnostics.shared.submit(.init(module: .input, event: record.event, outcome: outcome,
-            reason: record.reason, correlation: record.composition ?? record.key ?? record.activation,
+            reason: record.reason, correlation: record.correlation,
             elapsedMilliseconds: record.elapsedMilliseconds,
             context: .init(controller: record.controller, activation: record.activation, key: record.key,
                 composition: record.composition, inputStage: record.stage,
@@ -199,6 +215,39 @@ final class IFInputLifecycleDiagnostics {
              commitInsertion: delivery?.commitInsertion,
              markedTextUpdate: delivery?.markedTextUpdate,
              markedTextClear: delivery?.markedTextClear)
+    }
+
+    final class SyllableDeleteAttempt {
+        private let entry: InputDiagnosticRecord
+        var reason: InputDiagnosticReason?
+        var path: InputDiagnosticReason?
+        var delivery: InputDeliveryDiagnostic?
+
+        fileprivate init(_ entry: InputDiagnosticRecord) {
+            self.entry = entry
+            InputDiagnostics.write(entry)
+        }
+
+        func finish(handled: Bool, route: InputDiagnosticReason) {
+            if let path {
+                InputDiagnostics.write(.init(event: .syllableDeleteRime, reason: path, outcome: nil,
+                    controller: entry.controller, activation: entry.activation, key: entry.key,
+                    composition: entry.composition))
+            }
+            InputDiagnostics.write(.init(event: .syllableDeleteCompleted, reason: reason ?? route,
+                outcome: handled ? .handled : .passThrough, controller: entry.controller,
+                activation: entry.activation, key: entry.key, composition: entry.composition,
+                markedTextUpdate: delivery?.markedTextUpdate ?? false,
+                markedTextClear: delivery?.markedTextClear ?? false))
+        }
+    }
+
+    func beginSyllableDelete(isRepeat: Bool, firstKey: FirstKeyToken?) -> SyllableDeleteAttempt {
+        let activationID = firstKey?.activation ?? activation
+        let compositionID = composition?.activation == activationID ? composition?.id : nil
+        let entry = InputDiagnosticRecord(event: .syllableDeleteEntered, reason: isRepeat ? .repeatPress : .press,
+            outcome: nil, controller: controller, activation: activationID, key: UUID(), composition: compositionID)
+        return SyllableDeleteAttempt(entry)
     }
 
     func deactivationEntered() { endComposition(.deactivated); emit(.deactivationEntered) }

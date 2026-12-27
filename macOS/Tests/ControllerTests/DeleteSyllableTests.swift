@@ -32,6 +32,118 @@ extension ControllerTests {
             check((controller.candidates(nil) as? [String]) == state.candidates)
         }
 
+        var attempts = Set<UUID>()
+        func trace(_ controller: InkFlowInputController, _ client: RecordingClient?, _ reason: String,
+                   repeatKey: Bool = false, path: String? = nil, update: Bool = false, clear: Bool = false,
+                   handled: Bool = true) {
+            let capture = InputDiagnosticCapture()
+            let result = InputDiagnostics.$observe.withValue({ capture.append($0) }) {
+                controller.handle(repeatKey ? repeated : delete, client: client)
+            }
+            check(result == handled, reason)
+            let records = capture.records.filter { $0.event.rawValue.hasPrefix("syllableDelete") }
+            let middle = path == nil ? [] : ["syllableDeleteRime"]
+            check(records.map(\.event.rawValue) == ["syllableDeleteEntered"] + middle + ["syllableDeleteCompleted"],
+                  "Expected a correlated Option-Backspace trace for \(reason)")
+            let press = repeatKey ? "repeatPress" : "press"
+            check(records.map(\.reason.rawValue) == [press, path, reason].compactMap { $0 },
+                  "\(reason): \(records.map(\.reason.rawValue))")
+            let entry = records[0]
+            check(entry.key != nil && attempts.insert(entry.key!).inserted)
+            let allowed = ["event", "reason", "controller", "activation", "key", "outcome",
+                           "marked_text_update", "marked_text_clear", "composition", "elapsed_ms"]
+            for record in records {
+                check(record.key == entry.key && record.activation == entry.activation)
+                check(record.controller == controller.inputDiagnostics.controller)
+                for field in record.message.split(separator: " ") {
+                    check(allowed.contains(String(field.split(separator: "=")[0])))
+                }
+                for text in ["nihao", "ni hao", "你好", "A😀", "inkflow.recording-client", "abcdef"] {
+                    check(!record.message.contains(text))
+                }
+            }
+            let completed = records.last!
+            check(completed.outcome == (handled ? .handled : .passThrough))
+            check(completed.markedTextUpdate == update && completed.markedTextClear == clear, reason)
+        }
+
+        do {
+            let capture = InputDiagnosticCapture()
+            let (controller, client) = InputDiagnostics.$observe.withValue({ capture.append($0) }) {
+                let (controller, client) = session("nihao")
+                _ = controller.handle(modifierEvent(58, .option), client: client)
+                return (controller, client)
+            }
+            check(!capture.records.contains { $0.event.rawValue.hasPrefix("syllableDelete") })
+            let reads = client.requests.count
+            let selections = client.selectedRangeReads
+            let marks = client.markedRangeReads
+            trace(controller, client, "markIssued", path: "caret", update: true)
+            expect(controller, client, "ni")
+            check(client.selectedRangeReads == selections + 2 && client.markedRangeReads == marks + 2)
+            trace(controller, client, "clearIssued", path: "caret", clear: true)
+            expect(controller, client, "")
+            trace(controller, client, "heldRepeat", repeatKey: true)
+            trace(controller, client, "idle", handled: false)
+            check(client.requests.count == reads && client.document == "A😀B")
+            print("PASS Option-Backspace traces: correlated mark, clear, held repeat, idle and bounded client reads")
+        }
+        do {
+            let (controller, client) = session("nihao")
+            let capture = InputDiagnosticCapture()
+            client.onMutation = {
+                client.onMutation = nil
+                controller.activateServer(client)
+                check(controller.handle(delete, client: nil))
+            }
+            InputDiagnostics.$observe.withValue({ capture.append($0) }) {
+                check(controller.handle(delete, client: client))
+            }
+            let entries = capture.records.filter { $0.event.rawValue == "syllableDeleteEntered" }
+            let ends = capture.records.filter { $0.event.rawValue == "syllableDeleteCompleted" }
+            check(entries.count == 2 && entries[0].key != entries[1].key)
+            check(entries[0].activation != entries[1].activation)
+            check(ends.map(\.reason.rawValue) == ["clientMissing", "deliveryInterrupted"])
+            check(ends.map(\.key) == entries.reversed().map(\.key))
+            check(ends.map(\.activation) == entries.reversed().map(\.activation))
+            check(ends[1].markedTextUpdate == true && ends[1].markedTextClear == false)
+            check(client.document == "A😀niB")
+            let firstKeys = capture.records.filter { $0.event == .firstKeyCompleted }
+            check(firstKeys.count == 1 && firstKeys[0].outcome == .handled && firstKeys[0].reason == .rime)
+            print("PASS Option-Backspace traces: nested attempt and original activation after interrupted delivery")
+        }
+        do {
+            let (controller, client) = session("nihao")
+            let capture = InputDiagnosticCapture()
+            InputDiagnostics.$observe.withValue({ record in
+                capture.append(record)
+                guard record.event.rawValue == "syllableDeleteEntered" else { return }
+                MainActor.assumeIsolated {
+                    controller.deactivateServer(client)
+                    controller.activateServer(client)
+                    check(controller.handle(keyEvent(0, "m"), client: client))
+                }
+            }) {
+                check(controller.handle(delete, client: client))
+            }
+            check(client.document == "A😀你好mB", "A reentrant entry observer must keep the new composition")
+            let entry = capture.records.first { $0.event.rawValue == "syllableDeleteEntered" }!
+            let end = capture.records.first { $0.event.rawValue == "syllableDeleteCompleted" }!
+            let next = capture.records.first { $0.event == .activationReady }!
+            check(entry.activation != next.activation && entry.activation == end.activation && entry.key == end.key)
+            check(end.reason.rawValue == "reentered" && end.markedTextUpdate == false && end.markedTextClear == false)
+        }
+        do {
+            let (controller, client) = session("nihao")
+            let reads = client.markedRangeReads
+            trace(controller, client, "unarmedRepeat", repeatKey: true)
+            controller.deliveredPreedit = "stale"
+            trace(controller, client, "stalePreedit")
+            controller.engine = nil
+            trace(controller, client, "engineMissing")
+            check(client.markedRangeReads == reads)
+        }
+
         let noText = NSRange(location: 0, length: 0)
         for empty in [true, false] {
             let (controller, client) = session("nihao", empty: empty)
@@ -41,7 +153,9 @@ extension ControllerTests {
                 check(range == mark)
                 return (nil, noText)
             }
-            check(controller.handle(delete, client: client))
+            let reads = client.requests.count
+            trace(controller, client, "markIssued", path: "omittedComposition", update: true)
+            check(client.requests.count == reads + 1)
             check(controller.engine!.snapshot().preedit == "ni", "IMK omitted the selected composition at \(mark)")
             check(client.document == (empty ? "ni" : "A😀niB") && client.insertions.isEmpty)
         }
@@ -66,7 +180,17 @@ extension ControllerTests {
                 }
                 return (nil, noText)
             }
-            check(controller.handle(delete, client: client))
+            let reason = switch mode {
+            case "partial", "unknown": "markTextUnavailable"
+            case "empty": "markTextConflict"
+            case "moved": "markChanged"
+            case "secure": "secureInput"
+            case "reentry": "reentered"
+            default: "clientBindingLost"
+            }
+            let reads = client.requests.count
+            trace(controller, client, reason)
+            check(client.requests.count == reads + 1)
             client.substringResponse = nil
             check(client.mutations == previous && client.insertions.isEmpty, mode)
             check(controller.engine!.qualitySnapshot().rawInput == "nihao")
@@ -76,13 +200,14 @@ extension ControllerTests {
         do {
             let (controller, client) = session("nihao")
             let other = RecordingClient(document: "other")
-            check(controller.handle(delete, client: other))
+            trace(controller, nil, "clientMissing")
+            trace(controller, other, "clientMismatch")
             check(controller.handle(repeated, client: other))
             check(other.mutations.isEmpty)
             expect(controller, client, "nihao")
             let reads = client.requests.count
             client.reportedSelection = client.mark
-            check(controller.handle(delete, client: client))
+            trace(controller, client, "markIssued", path: "verifiedSelection", update: true)
             check(client.requests.count == reads + 1 && client.requests.last == client.reportedSelection)
             expect(controller, client, "ni")
             client.reportedSelection = client.mark
@@ -130,7 +255,15 @@ extension ControllerTests {
                 }
             }
             let expected = mode == "replaced" ? "A😀abcdefB" : client.document
-            check(controller.handle(delete, client: client))
+            let reason = switch mode {
+            case "partial", "unavailable": "selectionMismatch"
+            case "unreadable": "markTextUnavailable"
+            case "secure": "secureInput"
+            case "moved": "selectionChanged"
+            case "reentry": "reentered"
+            default: "markTextConflict"
+            }
+            trace(controller, client, reason)
             client.substringResponse = nil
             check(client.document == expected && client.mutations == previous && client.insertions.isEmpty, mode)
             check(controller.engine!.qualitySnapshot().rawInput == "nihao")
@@ -189,7 +322,7 @@ extension ControllerTests {
             controller.candidateSelectionChanged(NSAttributedString(string: "你"))
             let before = controller.engine!.snapshot()
             check(before.candidates[before.highlight] == "你")
-            check(controller.handle(delete, client: client))
+            trace(controller, client, "rimeDeclined", path: "caret")
             expect(controller, client, "nihao")
             check(controller.engine!.snapshot() == before, "A prefix candidate cannot segment the remaining input")
         }
@@ -208,7 +341,7 @@ extension ControllerTests {
             expect(controller, client, "nima", caret: 2)
             check(controller.handle(repeated, client: client))
             expect(controller, client, "ma", caret: 0)
-            check(controller.handle(repeated, client: client))
+            trace(controller, client, "noPreviousSpan", repeatKey: true)
             expect(controller, client, "ma", caret: 0)
         }
         do {
@@ -250,13 +383,13 @@ extension ControllerTests {
             check(other.mutations.isEmpty)
             let mark = client.mark
             client.mark = NSRange(location: NSNotFound, length: 0)
-            check(controller.handle(delete, client: client))
+            trace(controller, client, "invalidMark")
             client.mark = mark
             controller.secureInput = { true }
             check(controller.handle(delete, client: client))
             controller.secureInput = { false }
             IFEngine.personalDataSuspended = true
-            check(controller.handle(delete, client: client))
+            trace(controller, client, "engineUnavailable")
             IFEngine.personalDataSuspended = false
             check(client.mutations == marks)
             expect(controller, client, "ni")
@@ -301,7 +434,7 @@ extension ControllerTests {
                 check(controller.handle(keyEvent(7, "x"), client: other))
                 return client.testBundleID
             }
-            check(controller.handle(delete, client: client))
+            trace(controller, client, "reentered")
             check(client.document == "A😀你好B" && other.document == "otherx")
             check(client.insertions.count == 1 && other.insertions.isEmpty)
             check(controller.engine!.qualitySnapshot().rawInput == "x")
@@ -309,8 +442,14 @@ extension ControllerTests {
         print("PASS Option-Backspace: changed selection, replaced mark and reentrant client activation")
         do {
             let (controller, client) = session("nihao")
+            controller.voice.foreground = { nil }
+            check(settings.shortcuts.set(ShortcutBinding.recorded(from: delete)!, for: .voiceToggle))
+            trace(controller, client, "voiceHandled")
+            expect(controller, client, "nihao")
+            settings.shortcuts.restoreDefaults()
             check(settings.shortcuts.set(ShortcutBinding.recorded(from: delete)!, for: .inputMode))
-            check(controller.handle(delete, client: client) && controller.engine!.requestedASCIIMode)
+            trace(controller, client, "controlShortcut")
+            check(controller.engine!.requestedASCIIMode)
             expect(controller, client, "nihao")
         }
         print("PASS Option-Backspace: delimiter, caret, prefix, repeats, idle, focus, secure, disabled, shortcut")
