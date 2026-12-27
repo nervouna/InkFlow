@@ -7,10 +7,17 @@ enum InputStatus: Equatable {
     case traditional
     case chinesePunctuation
     case englishPunctuation
-    case voiceRecordingHold, voiceRecordingToggle, voiceCorrecting, voiceFallback, voiceFailed
+    case voiceRecordingHold(VoiceLevelMeter), voiceRecordingToggle(VoiceLevelMeter)
+    case voiceCorrecting, voiceFallback, voiceFailed
     case voiceNotReady, voiceLexiconWaiting
 
-    var persistent: Bool { [.voiceRecordingHold, .voiceRecordingToggle, .voiceCorrecting].contains(self) }
+    var activity: VoiceActivity? {
+        switch self {
+        case .voiceRecordingHold(let meter), .voiceRecordingToggle(let meter): .recording(meter)
+        case .voiceCorrecting: .polishing
+        default: nil
+        }
+    }
 
     var title: String {
         switch self {
@@ -20,9 +27,7 @@ enum InputStatus: Equatable {
         case .traditional: "繁体"
         case .chinesePunctuation: "中文标点"
         case .englishPunctuation: "英文标点"
-        case .voiceRecordingHold: "松开结束"
-        case .voiceRecordingToggle: "再次双击结束"
-        case .voiceCorrecting: "正在润色"
+        case .voiceRecordingHold, .voiceRecordingToggle, .voiceCorrecting: ""
         case .voiceFallback: "润色未完成，已使用原始识别"
         case .voiceFailed: "语音未完成，已取消"
         case .voiceNotReady: "请在设置的「语音」页准备识别"
@@ -38,23 +43,45 @@ protocol InputStatusPresenting: AnyObject {
 }
 
 @MainActor
+protocol InputStatusDisplaying: AnyObject {
+    func show(_ status: InputStatus, above caretRect: NSRect)
+    func showPolishingIfVisible() -> Bool
+    func hide()
+}
+
+@MainActor
 final class NativeInputStatusPresentation: InputStatusPresenting {
-    private var panel: InputStatusPanel?
+    private var panel: (any InputStatusDisplaying)?
+    private var showingActivity = false
+    private var revision = 0
+
+    init(panel: (any InputStatusDisplaying)? = nil) { self.panel = panel }
 
     func present(_ status: InputStatus, client: IMKTextInput?, characterIndex: Int) {
+        guard !showingActivity || status.activity != nil else { return }
+        revision &+= 1
+        let request = revision
+        showingActivity = status.activity != nil
         guard let client else {
-            panel?.hide()
+            hide()
             return
         }
-        guard let caretRect = Self.caretRect(for: client, characterIndex: characterIndex) else {
-            panel?.hide()
+        if status == .voiceCorrecting, panel?.showPolishingIfVisible() == true { return }
+        let caretRect = Self.caretRect(for: client, characterIndex: characterIndex)
+        guard revision == request else { return }
+        guard let caretRect else {
+            hide()
             return
         }
         if panel == nil { panel = InputStatusPanel() }
         panel?.show(status, above: caretRect)
     }
 
-    func hide() { panel?.hide() }
+    func hide() {
+        revision &+= 1
+        showingActivity = false
+        panel?.hide()
+    }
 
     static func caretRect(for client: IMKTextInput, characterIndex: Int) -> NSRect? {
         guard characterIndex >= 0 else { return nil }

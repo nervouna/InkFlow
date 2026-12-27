@@ -315,16 +315,29 @@ final class IFInputControllerVoice {
                 throw error
             }
         } }
+        var showingCorrection: Bool?
+        let updateStoppedStatus = { [weak self] in
+            guard let self, self.epoch == expected, self.stopped, let session = self.session else { return }
+            let pending = session.hasPendingCorrection
+            guard showingCorrection != pending else { return }
+            showingCorrection = pending
+            if pending { self.show(.voiceCorrecting) }
+            else { self.controller?.statusPresentation?.hide() }
+        }
         let model = VoiceSession(limits: sessionLimits, aliases: aliasSnapshot, onAliasHit: { [weak self] count in
             self?.emitEffectiveness(.init(source: .voiceAlias, event: .hit, count: count))
         }, correct: correct,
             onPreview: { [weak self] text in self?.preview(text, epoch: expected) },
-            onCommit: { [weak self] commit in self?.commit(commit, epoch: expected) },
+            onCommit: { [weak self] commit in
+                updateStoppedStatus()
+                self?.commit(commit, epoch: expected)
+            },
             onRequestFinalize: { [weak self] id in
                 guard let self, self.epoch == expected else { return }
                 self.stopped = true
                 VoiceDiagnostics.emit(.tail, id: id)
-                self.controller?.statusPresentation?.hide()
+                updateStoppedStatus()
+                guard self.epoch == expected else { return }
                 self.controller?.settings.voice.service.stop(id: id)
             }, onFinish: { [weak self] outcome in
                 self?.finish(outcome, epoch: expected)
@@ -333,8 +346,11 @@ final class IFInputControllerVoice {
         let id = model.start(continuous: !held)
         token = id
         controller.ai.invalidate(.commit)
+        guard token == id, epoch == expected else { return }
         controller.candidatePresentation?.hideCandidates()
-        show(held ? .voiceRecordingHold : .voiceRecordingToggle)
+        guard token == id, epoch == expected else { return }
+        let meter = VoiceLevelMeter()
+        show(held ? .voiceRecordingHold(meter) : .voiceRecordingToggle(meter))
         guard token == id, epoch == expected else { return }
         let phrases = controller.settings.customPhrases
         startTask = Task { @MainActor [weak self] in
@@ -343,17 +359,17 @@ final class IFInputControllerVoice {
                 onFinal: { [weak self] text in
                     guard let self, self.epoch == expected, self.validate() else { return }
                     self.session?.receiveFinal(text, id: id)
+                    updateStoppedStatus()
                 }, onVolatile: { [weak self] text in
                     guard let self, self.epoch == expected, self.validate() else { return }
                     self.session?.receiveVolatile(text, id: id)
                 }, onFinalized: { [weak self] in
                     guard let self, self.epoch == expected, self.validate() else { return }
-                    if polish { self.show(.voiceCorrecting) }
                     self.session?.finalized(id: id)
                 }, onFailure: { [weak self] in
                     guard let self, self.epoch == expected else { return }
                     self.session?.recognitionFailed(id: id)
-                })
+                }, meter: meter)
             self.controller?.settings.voice.service.start(id: id, snapshot: snapshot.includingCustomPhrases(phrases), callbacks: callbacks)
             if self.epoch == expected, self.stopped { self.controller?.settings.voice.service.stop(id: id) }
         }
@@ -476,6 +492,7 @@ final class IFInputControllerVoice {
         case .cancelled: cancel(.deactivated)
         case .failed:
             cancel(.recognition)
+            guard epoch == expected &+ 1 else { return }
             show(.voiceFailed)
         case .completed(let fallback):
             emitEffectiveness(.init(source: .voiceSession, event: .finalized))
@@ -749,8 +766,8 @@ final class IFInputControllerVoice {
 
     private func show(_ status: InputStatus, client: IMKTextInput? = nil) {
         let expected = epoch
-        controller?.statusPresentation?.present(status, client: client ?? target?.client ?? controller?.client(),
-                                                characterIndex: 0)
-        if epoch != expected { controller?.statusPresentation?.hide() }
+        let recipient = client ?? target?.client ?? controller?.client()
+        guard epoch == expected else { return }
+        controller?.statusPresentation?.present(status, client: recipient, characterIndex: 0)
     }
 }

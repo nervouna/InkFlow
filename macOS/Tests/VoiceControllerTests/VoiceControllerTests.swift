@@ -6,7 +6,7 @@ import InkFlowNativeTestSupport
 import InkFlowTestSupport
 
 @MainActor
-private final class FakeVoice: VoiceRecognitionServing {
+final class FakeVoice: VoiceRecognitionServing {
     var isReady = true
     var prepares = 0, starts = 0, stops = 0, cancels = 0
     var id: UUID?
@@ -22,7 +22,7 @@ private final class FakeVoice: VoiceRecognitionServing {
 }
 
 @MainActor
-private final class VoiceStatus: InputStatusPresenting {
+final class VoiceStatus: InputStatusPresenting {
     var values: [InputStatus] = []
     var visible: InputStatus?
     func present(_ status: InputStatus, client: IMKTextInput?, characterIndex: Int) {
@@ -33,7 +33,7 @@ private final class VoiceStatus: InputStatusPresenting {
 }
 
 @MainActor
-private final class VoiceHarness {
+final class VoiceHarness {
     let isolated = IsolatedSettings()
     let fake = FakeVoice()
     let client = RecordingClient(document: "前🙂")
@@ -100,6 +100,9 @@ struct VoiceControllerTests {
         await unstableClientIdentifier()
         await inputMethodKitAbsentMark()
         await earlyRelease()
+        await polishingActivity()
+        await cancelledActivity()
+        await activityInterleavings()
         await recordedVoiceChords()
         await recordedVoiceChordCancellation()
         await holdChordRelease()
@@ -895,6 +898,7 @@ struct VoiceControllerTests {
         h.hold(); check(h.rightShift(false))
         for _ in 0..<20 { await Task.yield() }
         check(h.fake.starts == 1 && h.fake.stops == 1, "Early release queues finalization before service start")
+        check(h.status.visible == nil, "Early release must not restore a waiting panel")
         h.fake.callbacks?.onFinalized()
         check(h.client.document == "前🙂" && h.client.insertions.isEmpty)
     }
@@ -943,17 +947,21 @@ struct VoiceControllerTests {
         check(h.rightShift(true)); let current = h.timer!
         stale(); check(!h.controller.voice.isActive, "Cancelled callback cannot trigger replacement gesture")
         h.now += 0.25; current()
-        check(h.controller.voice.isActive && h.status.values.last == .voiceRecordingHold, "Hold rejection: \(startRejections); idle: \(IFEngine.allSessionsIdle)")
+        guard case .voiceRecordingHold(let meter) = h.status.values.last else {
+            preconditionFailure("Hold rejection: \(startRejections); idle: \(IFEngine.allSessionsIdle)")
+        }
+        check(h.controller.voice.isActive)
         check(h.rightShift(true)); check(h.controller.voice.isActive, "Duplicate flags do not retrigger")
         check(h.rightShift(false))
         for _ in 0..<20 { await Task.yield() }
         check(h.fake.stops == 1)
+        check(h.fake.callbacks?.meter === meter)
         check(h.controller.voice.isActive && h.status.visible == nil,
               "Releasing hold hides the overlay while recognition finalizes")
         h.fake.callbacks?.onFinalized()
         h.toggle()
         for _ in 0..<20 { await Task.yield() }
-        check(h.status.values.last == .voiceRecordingToggle)
+        check(h.status.values.last == .voiceRecordingToggle(h.fake.callbacks!.meter))
         let stops = h.fake.stops
         h.hold(); check(h.rightShift(false))
         check(h.fake.stops == stops, "Long hold during continuous recording does not change mode")
@@ -1373,8 +1381,10 @@ struct VoiceControllerTests {
         check(!h.controller.voice.isActive && h.status.values.last == .voiceNotReady && h.fake.prepares == 0)
         h.fake.isReady = true
         h.controller.voice.lexicon = { .unknown(generation: 17, revision: 3) }; h.key()
-        check(h.controller.voice.isActive && h.status.values.last == .voiceRecordingToggle,
-              "Unknown learned lexicon readiness must not block a ready recognition service")
+        guard case .voiceRecordingToggle = h.status.values.last else {
+            preconditionFailure("Unknown learned lexicon readiness must not block a ready recognition service")
+        }
+        check(h.controller.voice.isActive)
         h.controller.voice.cancel(.escape)
         h.controller.voice.lexicon = { .init(generation: 1, revision: 0, availability: .available, entries: []) }
         check(h.controller.handle(keyEvent(0, "n"), client: h.client), "Ordinary offline key remains handled")
@@ -1629,8 +1639,7 @@ struct VoiceControllerTests {
         try? await Task.sleep(for: .milliseconds(20))
         check(reasons.last == .secure && !h.controller.voice.isActive && h.fake.starts == 0,
               "Secure activation inside selectedRange rejects voice start before ownership")
-        check(h.status.visible == nil && !h.status.values.contains(.voiceRecordingToggle) &&
-              !h.status.values.contains(.voiceRecordingHold),
+        check(h.status.visible == nil && !h.status.values.contains { $0.activity != nil },
               "Reentrant secure rejection never presents recording status")
         check(readsAtTransition != nil && h.client.markedRangeReads == readsAtTransition?.marked &&
               h.client.bundleIdentifierReads == readsAtTransition?.bundle &&
@@ -1720,6 +1729,7 @@ struct VoiceControllerTests {
         check(h.controller.voice.isActive && h.status.values.last == .voiceCorrecting)
         h.key(53, [])
         try? await Task.sleep(for: .milliseconds(20))
+        check(h.status.visible == nil)
         check(h.client.document == "前🙂" && h.client.insertions.isEmpty)
     }
 
