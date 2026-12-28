@@ -144,7 +144,7 @@ no borrowed buffer escapes. Signal real end-of-stream to drain converter priming
 Stop the feed explicitly even when `SpeechAnalyzer.start` returns after analysis begins. Validate the
 transcriber's range contract before correction or insertion. Final segments arrive once and in order.
 Only the last eight characters feed the next reranking decision. The session bounds pending
-segments and marked text, excluding earlier commits. The volatile text is the unfinished suffix.
+text and marked text, excluding earlier commits. The volatile text is the unfinished suffix.
 Only continuous dictation has silence and backstop timers. Both request ordinary finalization.
 Finalize only after the result stream and audio finalization have both ended. A completion
 callback can synchronously start the next session.
@@ -165,8 +165,15 @@ A chord modifier release ends held dictation without counting as a tap, and taps
 between presses. Pass through a reentrant edit while preserving the release edge of a held key.
 The platform schedules wakes, and the core owns the deadline so an early wake can be rescheduled.
 Preparation is explicit or uses the authorized startup task. The process-only diagnostic fixture opens
-neither audio nor network resources. Correction sends one aliased final segment at a time
-with only the preceding raw segment as read-only context. It excludes document context, Pinyin
-and prediction statistics. Errors and deadlines fall back to aliased text in speaking order. Cancelling the
+neither audio nor network resources. Without polishing each final commits immediately. With polishing,
+finals accumulate until recognition ends or 500 characters are pending. Subsequent background requests
+start at 100 pending characters. A wait or unsafe boundary requires 40 more finalized characters before
+retrying. Three consecutive deferrals fall back to the pending transcript with aliases.
+
+A single in-flight request can see the aliased source, up to 120 characters each of prior raw and
+inserted speech, and up to 48 later finalized characters. It excludes volatile speech, document context,
+Pinyin and prediction statistics. Only a unique verbatim anchor outside aliases can split the source.
+Without lookahead the model must hold the final semantic unit. On stop, let background work finish
+and polish all remaining finals together. Errors and deadlines fall back in speaking order. Cancelling the
 task stops oversized or unsuccessful response bodies. Voice diagnostics retain fixed names, random
 session IDs, segment counts and elapsed time, with each repeated reason rate-limited.

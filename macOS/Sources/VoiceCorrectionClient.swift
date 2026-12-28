@@ -58,14 +58,6 @@ struct VoiceCorrectionClient: Sendable {
         return request
     }
 
-    func correct(text: String, previous: String?, style: VoicePolishPrompt.Style,
-                 configuration: AISuggestionConfiguration) async throws -> String {
-        try Task.checkCancellation()
-        let request = try Self.makeRequest(text: text, previous: previous, style: style,
-                                           configuration: configuration)
-        return try await send(request)
-    }
-
     func correct(input: VoicePolishInput, style: VoicePolishPrompt.Style, format: VoicePolishFormat,
                  configuration: AISuggestionConfiguration) async throws -> VoicePolishDecision {
         try Task.checkCancellation()

@@ -94,6 +94,26 @@ package enum VoiceAliasRewriter {
         package let matchedDisplays: [String]
         package var hitCount: Int { matchedDisplays.count }
 
+        package func rawPrefix(throughUTF16 offset: Int, in transcript: String) -> String? {
+            guard offset >= 0, offset <= text.utf16.count else { return nil }
+            var rawOffset = offset
+            if hitCount > 0 {
+                let inputTokens = voiceLatinTokenRanges(transcript)
+                let outputTokens = voiceLatinTokenRanges(text)
+                guard inputTokens.count == outputTokens.count else { return nil }
+                for (input, output) in zip(inputTokens, outputTokens) {
+                    if offset <= output.location { break }
+                    guard offset >= NSMaxRange(output) else { return nil }
+                    rawOffset += input.length - output.length
+                }
+            }
+            let units = transcript.utf16
+            guard rawOffset >= 0, rawOffset <= units.count else { return nil }
+            let index = units.index(units.startIndex, offsetBy: rawOffset)
+            guard let end = index.samePosition(in: transcript) else { return nil }
+            return String(transcript[..<end])
+        }
+
         package func retainedHitCount(in insertedFinal: String) -> Int {
             var remaining: [String: Int] = [:]
             for display in matchedDisplays { remaining[display, default: 0] += 1 }

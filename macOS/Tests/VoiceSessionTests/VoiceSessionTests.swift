@@ -37,31 +37,42 @@ struct VoiceSessionTests {
         var outcomes: [VoiceSession.Outcome] = []
         var requests = 0
         var stops = 0
-        var limits = VoiceSession.Limits()
-        limits.segments = 2
-        limits.textUTF16 = 64
         var correct: VoiceSession.Correction?
         if polish {
-            correct = { text, previous in
-                precondition(previous == (requests == 0 ? nil : "raw\(requests - 1)"))
-                precondition(text == "raw\(requests)")
+            correct = { input in
+                precondition(input.mode == (requests == count - 1 ? .tail : .background))
+                precondition(input.leftRaw == String(commits.last?.lowercased().suffix(120) ?? ""))
+                precondition(input.left == String(commits.last?.suffix(120) ?? ""))
                 requests += 1
                 try await time.sleep(for: .seconds(1))
                 if requests == count / 2 { throw VoiceCorrectionClient.Failure.network }
-                return text.uppercased()
+                let keep = input.mode == .background ? "尾\(requests)" : nil
+                let prefix = input.source.dropLast(keep?.count ?? 0)
+                return .commit(text: prefix.uppercased(), keepFrom: keep, newParagraph: false)
             }
         }
-        let session = VoiceSession(limits: limits, sleep: time.sleep, correct: correct,
+        let session = VoiceSession(sleep: time.sleep, correct: correct,
             onPreview: { _ in }, onCommit: { commits.append($0.text) },
             onRequestFinalize: { _ in stops += 1 }, onFinish: { outcomes.append($0) })
         let id = session.start(continuous: true)
         var expected: [String] = []
+        var held = ""
         for index in 0..<count {
-            let raw = "raw\(index)"
+            let length = index == 0 ? 500 : 100
+            let end = "尾\(index + 1)"
+            let pad = String(repeating: "句", count: length - held.count - end.count - 1)
+            let raw = index == count - 1 ? "end" : pad + "a" + end
             session.receiveFinal(raw, id: id)
             if !polish { precondition(commits.last == raw) }
             if escape && index == count - 1 { break }
-            expected.append(polish && index + 1 != count / 2 ? raw.uppercased() : raw)
+            if polish && index + 1 != count / 2 {
+                let nextHeld = index == count - 1 ? "" : "尾\(index + 1)"
+                expected.append((held + raw).dropLast(nextHeld.count).uppercased())
+                held = nextHeld
+            } else {
+                expected.append(held + raw)
+                held = ""
+            }
             if index < count - 1 {
                 await time.advance(.seconds(10))
                 precondition(commits == expected && stops == 0 && outcomes.isEmpty)
@@ -125,32 +136,33 @@ struct VoiceSessionTests {
         var commits: [String] = []
         var requests: [String] = []
         var limits = VoiceSession.Limits()
-        limits.tail = .milliseconds(10)
+        limits.tail = .milliseconds(20)
         let session = VoiceSession(limits: limits,
             aliases: .init(generation: 1, revision: 1, availability: .available,
                            entries: [.init(code: "codux", text: "Codex", commits: 1)]),
-            correct: { text, _ in
-                requests.append(text)
-                if text == "待定" { try await Task.sleep(for: .seconds(1)) }
-                return text + "。"
+            correct: { input in
+                requests.append(input.source)
+                try await Task.sleep(for: .seconds(1))
+                return .commit(text: input.source + "。", keepFrom: nil, newParagraph: false)
             }, onPreview: { _ in }, onCommit: { commits.append($0.text) },
             onRequestFinalize: { _ in }, onFinish: { results.append($0) })
         let id = session.start()
-        session.receiveFinal("用 codux", id: id)
-        try await waitUntil { commits == ["用 Codex。"] }
+        let first = String(repeating: "字", count: 500) + "用 codux"
+        session.receiveFinal(first, id: id)
+        try await waitUntil { !requests.isEmpty }
         session.receiveFinal("待定", id: id)
         session.receiveVolatile("和 codux", id: id)
         session.stop(id: id)
         try await waitUntil { !results.isEmpty }
-        precondition(requests == ["用 Codex", "待定"])
-        precondition(commits == ["用 Codex。", "待定", "和 Codex"])
+        precondition(requests == [String(repeating: "字", count: 500)])
+        precondition(commits == [requests[0] + "用 Codex待定和 Codex"])
         session.finalized(id: id)
         session.recognitionFailed(id: id)
         let next = session.start()
         session.stop(id: next)
         try await waitUntil { results.count == 2 }
         precondition(results == [.completed(usedRawFallback: true), .failed(.finalizationTimedOut)])
-        precondition(commits.count == 3)
+        precondition(commits.count == 1)
     }
 
     @MainActor static func lateCorrection(cancel: Bool) async throws {
@@ -160,17 +172,18 @@ struct VoiceSessionTests {
         var returned = false
         var limits = VoiceSession.Limits()
         if !cancel { limits.correctionWait = .milliseconds(30) }
-        let session = VoiceSession(limits: limits, correct: { text, _ in
-            if text == "raw" {
+        let raw = String(repeating: "字", count: 500)
+        let session = VoiceSession(limits: limits, correct: { input in
+            if input.mode == .background {
                 await withCheckedContinuation { resume = $0 }
                 returned = true
-                return "late"
+                return .commit(text: "late", keepFrom: nil, newParagraph: false)
             }
-            return text.uppercased()
+            return .commit(text: input.source.uppercased(), keepFrom: nil, newParagraph: false)
         }, onPreview: { _ in }, onCommit: { commits.append($0.text) },
             onRequestFinalize: { _ in }, onFinish: { results.append($0) })
         let id = session.start()
-        session.receiveFinal("raw", id: id)
+        session.receiveFinal(raw, id: id)
         try await waitUntil { resume != nil }
         var current = id
         if cancel {
@@ -179,14 +192,14 @@ struct VoiceSessionTests {
             session.finalized(id: id)
             session.receiveFinal("stale", id: id)
         } else {
-            try await waitUntil { commits == ["raw"] }
+            try await waitUntil { commits == [raw] }
         }
         session.stop(id: current)
         session.receiveFinal("tail", id: current)
         session.finalized(id: current)
         resume?.resume()
         try await waitUntil { returned && session.id == nil }
-        precondition(commits == (cancel ? ["TAIL"] : ["raw", "TAIL"]))
+        precondition(commits == (cancel ? ["TAIL"] : [raw, "TAIL"]))
         precondition(results == (cancel ? [.cancelled, .completed(usedRawFallback: false)]
                                         : [.completed(usedRawFallback: true)]))
     }
@@ -195,20 +208,39 @@ struct VoiceSessionTests {
         var results: [VoiceSession.Outcome] = []
         var limits = VoiceSession.Limits()
         limits.textUTF16 = 2
-        let session = VoiceSession(limits: limits, correct: { text, _ in text },
+        let session = VoiceSession(limits: limits, correct: { _ in .wait },
             onPreview: { _ in }, onCommit: { _ in preconditionFailure() },
             onRequestFinalize: { _ in }, onFinish: { results.append($0) })
         let id = session.start()
         session.receiveFinal("字", id: id)
         session.receiveVolatile("🙂", id: id)
         precondition(results == [.failed(.boundExceeded)])
-        let many = VoiceSession(correct: { text, _ in text }, onPreview: { _ in },
+        let many = VoiceSession(correct: { _ in .wait }, onPreview: { _ in },
             onCommit: { _ in preconditionFailure() }, onRequestFinalize: { _ in }, onFinish: { results.append($0) })
         let manyID = many.start()
-        for _ in 0..<512 { many.receiveFinal("字", id: manyID) }
+        for _ in 0..<600 { many.receiveFinal("字", id: manyID) }
         precondition(many.id == manyID)
-        many.receiveFinal("字", id: manyID)
+        many.receiveFinal(String(repeating: "字", count: 15_401), id: manyID)
         precondition(results == [.failed(.boundExceeded), .failed(.boundExceeded)])
+    }
+
+    @MainActor static func aliasExpansion() async throws {
+        var limits = VoiceSession.Limits()
+        limits.textUTF16 = 6
+        var outcomes: [VoiceSession.Outcome] = []
+        var commits: [String] = []
+        let aliases = VoiceAliasSnapshot(status: "ok", rows: "x\tCodex\t1\n", generation: 1, revision: 1)
+        let session = VoiceSession(limits: limits, aliases: aliases, correct: { _ in
+            throw VoiceCorrectionClient.Failure.network
+        }, onPreview: { _ in }, onCommit: { commits.append($0.text) },
+            onRequestFinalize: { _ in }, onFinish: { outcomes.append($0) })
+        let id = session.start()
+        session.receiveFinal("x ", id: id)
+        session.receiveFinal("x", id: id)
+        session.stop(id: id)
+        session.finalized(id: id)
+        try await waitUntil { session.id == nil }
+        precondition(outcomes == [.completed(usedRawFallback: true)] && commits == ["x x"])
     }
 
     @MainActor static func orderedPreview() async throws {
@@ -217,37 +249,127 @@ struct VoiceSessionTests {
         var requests: [String] = []
         var outcomes: [VoiceSession.Outcome] = []
         var resume: CheckedContinuation<Void, Never>?
-        let session = VoiceSession(correct: { text, previous in
-            requests.append(text)
-            switch text {
-            case "第一":
+        var hits = 0
+        let aliases = VoiceAliasSnapshot(status: "ok", rows: "cdx\tCodex\t1\n", generation: 1, revision: 1)
+        let first = String(repeating: "甲", count: 490) + "🙂用 cdx。"
+        let session = VoiceSession(aliases: aliases, onAliasHit: { hits += $0 }, correct: { input in
+            requests.append(input.source)
+            switch requests.count {
+            case 1:
+                precondition(input.mode == .background && input.look.isEmpty)
                 await withCheckedContinuation { resume = $0 }
-                return "第一。"
-            case "第二":
-                precondition(previous == "第一")
-                return "第一。第二。"
+                return .commit(text: "改用 Codex。", keepFrom: "第二句", newParagraph: true)
+            case 2:
+                precondition(input.left == "改用 Codex。" && input.leftRaw.hasSuffix("用 cdx。"))
+                precondition(input.source.hasPrefix("第二句") && input.mode == .background)
+                return .commit(text: "改用 Codex。第二。", keepFrom: "停", newParagraph: false)
             default:
-                precondition(previous == "第二")
-                return ""
+                precondition(input.mode == .tail)
+                return .commit(text: "", keepFrom: nil, newParagraph: false)
             }
         }, onPreview: { previews.append($0) }, onCommit: { commits.append($0.text) },
             onRequestFinalize: { _ in }, onFinish: { outcomes.append($0) })
         let id = session.start()
-        session.receiveFinal("第一", id: id)
-        session.receiveFinal("第二", id: id)
+        session.receiveFinal(first + "第二句", id: id)
+        let more = String(repeating: "乙", count: 96) + "停"
+        session.receiveFinal(more, id: id)
         session.receiveVolatile("尾", id: id)
         try await waitUntil { resume != nil }
-        precondition(requests == ["第一"] && commits.isEmpty && previews.last == "第一第二尾")
+        precondition(requests == [String(repeating: "甲", count: 490) + "🙂用 Codex。第二句"])
+        precondition(commits.isEmpty && previews.last == first + "第二句" + more + "尾")
         resume?.resume()
-        try await waitUntil { commits.count == 2 }
-        precondition(previews.suffix(2) == ["第二尾", "尾"])
+        try await waitUntil { requests.count == 2 }
+        precondition(previews.last == "第二句" + more + "尾" && commits == ["改用 Codex。"])
         session.stop(id: id)
         session.receiveFinal("尾巴", id: id)
         session.finalized(id: id)
         try await waitUntil { session.id == nil }
-        precondition(requests == ["第一", "第二", "尾巴"])
-        precondition(commits == ["第一。", "第二", "尾巴"])
+        precondition(requests == [requests[0], "第二句" + more, "第二句" + more + "尾巴"])
+        precondition(commits == ["改用 Codex。", "第二句" + more + "尾巴"] && hits == 1)
         precondition(outcomes == [.completed(usedRawFallback: true)])
+    }
+
+    @MainActor static func unsafeBoundaries() async throws {
+        let raw = String(repeating: "甲", count: 491) + "codux尾尾尾完"
+        let aliases = VoiceAliasSnapshot(status: "ok", rows: "codux\tCodex\t1\n", generation: 1, revision: 1)
+        for anchor: String? in ["甲甲", "尾尾", "正好缺失", "dex", nil] {
+            var requests: [String] = []
+            var commits: [String] = []
+            var hits = 0
+            let session = VoiceSession(aliases: aliases, onAliasHit: { hits += $0 }, correct: { input in
+                requests.append(input.source)
+                if requests.count == 1 {
+                    return .commit(text: "错误", keepFrom: anchor, newParagraph: false)
+                }
+                return .wait
+            }, onPreview: { _ in }, onCommit: { commits.append($0.text) },
+                onRequestFinalize: { _ in }, onFinish: { _ in })
+            let id = session.start()
+            session.receiveFinal(raw, id: id)
+            try await waitUntil { requests.count == 1 }
+            let more = String(repeating: "乙", count: 39)
+            session.receiveFinal(more, id: id)
+            for _ in 0..<5 { await Task.yield() }
+            precondition(requests.count == 1 && commits.isEmpty)
+            session.receiveFinal("丙", id: id)
+            try await waitUntil { requests.count == 2 }
+            precondition(requests[1] == requests[0] + more + "丙" && commits.isEmpty)
+            session.receiveFinal(more + "丁", id: id)
+            try await waitUntil { !commits.isEmpty }
+            precondition(requests.count == 3 && commits == [requests[1] + more + "丁"] && hits == 1)
+            session.stop(id: id)
+            session.finalized(id: id)
+            precondition(session.id == nil)
+        }
+    }
+
+    @MainActor static func stopDuringBackground() async throws {
+        var resume: CheckedContinuation<Void, Never>?
+        var requests: [VoicePolishInput] = []
+        var commits: [String] = []
+        let first = String(repeating: "字", count: 500)
+        let session = VoiceSession(correct: { input in
+            requests.append(input)
+            if input.mode == .background {
+                await withCheckedContinuation { resume = $0 }
+                return .commit(text: "第一段。", keepFrom: nil, newParagraph: false)
+            }
+            return .commit(text: "第二段。", keepFrom: nil, newParagraph: true)
+        }, onPreview: { _ in }, onCommit: { commits.append($0.text) },
+            onRequestFinalize: { _ in }, onFinish: { _ in })
+        let id = session.start()
+        session.receiveFinal(first + "第二", id: id)
+        session.receiveVolatile("临时", id: id)
+        try await waitUntil { resume != nil }
+        session.stop(id: id)
+        session.receiveFinal("段", id: id)
+        session.finalized(id: id)
+        precondition(requests.count == 1 && requests[0].source == first && requests[0].look == "第二")
+        resume?.resume()
+        try await waitUntil { session.id == nil }
+        precondition(requests.count == 2 && requests[1].mode == .tail && requests[1].source == "第二段")
+        precondition(commits == ["第一段。", "\n\n第二段。"])
+    }
+
+    @MainActor static func submittedRange() {
+        func prefix(_ source: String, look: String = "", anchor: String?, text: String) -> String? {
+            let batch = VoicePolishBatch(pending: source + look, threshold: source.count, mode: .background,
+                                         aliases: .unknown(), left: "", leftRaw: "")
+            let decision = VoicePolishDecision.commit(text: text, keepFrom: anchor, newParagraph: false)
+            return batch.prefix(for: decision)?.raw
+        }
+        let source = "先确认时间。"
+        let hold = "明天讨论预算"
+        let echo = "先确认时间。明天讨论预算。"
+        precondition(prefix(source + hold, anchor: hold, text: echo) == nil)
+        precondition(prefix(source, look: hold, anchor: nil, text: echo) == nil)
+        precondition(prefix(source + "明天", look: "开会", anchor: "明天", text: source + "明天开会。") == nil)
+        precondition(prefix(source, anchor: "。", text: source) == nil)
+        precondition(prefix(source + "走", anchor: "走", text: source) == source)
+        precondition(prefix(source, look: source, anchor: nil, text: source) == source)
+        precondition(prefix(source + "明天", anchor: source, text: source) == nil)
+        precondition(prefix(source + "e\u{301}", anchor: "\u{301}", text: source) == nil)
+        precondition(prefix(source + "e\u{301}", anchor: "é", text: source) == nil)
     }
 
     @MainActor static func main() async throws {
@@ -261,7 +383,11 @@ struct VoiceSessionTests {
         try await lateCorrection(cancel: true)
         try await lateCorrection(cancel: false)
         bounds()
+        try await aliasExpansion()
         try await orderedPreview()
+        try await unsafeBoundaries()
+        try await stopDuringBackground()
+        submittedRange()
         let configuration = AISuggestionConfiguration(baseURL: "https://api.deepseek.com/v1", apiKey: "fixture", model: "deepseek-v4-flash")
         let request = try VoiceCorrectionClient.makeRequest(text: "测试", style: .defaultStyle,
                                                             configuration: configuration)

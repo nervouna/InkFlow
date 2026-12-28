@@ -31,9 +31,9 @@ extension VoiceControllerTests {
             defer { h.close() }
             h.controller.statusPresentation = NativeInputStatusPresentation(panel: h.status)
             h.settings.voicePolishEnabled = pending
-            h.controller.voice.correctionOverride = { text, _ in
+            h.controller.voice.correctionOverride = { input, _, _ in
                 try await Task.sleep(for: .seconds(30))
-                return text
+                return .commit(text: input.source, keepFrom: nil, newParagraph: false)
             }
             await h.start()
             let callbacks = h.fake.callbacks!
@@ -125,20 +125,21 @@ extension VoiceControllerTests {
             let h = VoiceHarness()
             defer { h.close() }
             h.settings.voicePolishEnabled = scenario != "off"
-            h.controller.voice.correctionOverride = { text, _ in
+            h.controller.voice.correctionOverride = { input, _, _ in
                 check(scenario == "finished")
-                return text
+                return .commit(text: input.source, keepFrom: nil, newParagraph: false)
             }
             await h.start()
             let callbacks = h.fake.callbacks!
             if scenario != "empty" {
                 callbacks.onFinal("结束")
-                for _ in 0..<20 where h.client.insertions.isEmpty { await Task.yield() }
-                check(h.client.insertions.count == 1)
+                check(h.client.insertions.count == (scenario == "off" ? 1 : 0))
             }
             h.toggle()
             callbacks.onFinalized()
-            check(!h.status.values.contains(.voiceCorrecting), "No outstanding polishing in \(scenario)")
+            for _ in 0..<20 where h.controller.voice.isActive { await Task.yield() }
+            check(h.client.insertions.count == (scenario == "empty" ? 0 : 1))
+            check(h.status.values.contains(.voiceCorrecting) == (scenario == "finished"))
             check(h.status.visible == nil && !h.controller.voice.isActive)
         }
 
@@ -147,8 +148,9 @@ extension VoiceControllerTests {
             defer { h.close() }
             h.settings.voicePolishEnabled = true
             var completion: CheckedContinuation<String, Never>?
-            h.controller.voice.correctionOverride = { _, _ in
-                await withCheckedContinuation { completion = $0 }
+            h.controller.voice.correctionOverride = { _, _, _ in
+                let text = await withCheckedContinuation { completion = $0 }
+                return .commit(text: text, keepFrom: nil, newParagraph: false)
             }
             await h.start()
             let callbacks = h.fake.callbacks!
@@ -157,13 +159,15 @@ extension VoiceControllerTests {
                 check(h.status.visible == nil)
             }
             callbacks.onFinal("待处理")
-            for _ in 0..<20 where completion == nil { await Task.yield() }
-            check(completion != nil)
+            check(completion == nil)
             if !tail {
                 check(h.status.visible == .voiceRecordingToggle(callbacks.meter),
                       "Capture takes precedence over correction")
                 h.toggle()
             }
+            callbacks.onFinalized()
+            for _ in 0..<20 where completion == nil { await Task.yield() }
+            check(completion != nil)
             check(h.status.visible == .voiceCorrecting, "The last correction can outlive capture")
             completion?.resume(returning: "完成")
             for _ in 0..<20 where h.client.insertions.isEmpty { await Task.yield() }

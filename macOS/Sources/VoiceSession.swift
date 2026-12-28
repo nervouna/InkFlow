@@ -8,7 +8,6 @@ final class VoiceSession {
         var backstop: Duration = .seconds(1800)
         var tail: Duration = .seconds(10)
         var correctionWait: Duration = .seconds(20)
-        var segments = 512
         var textUTF16 = 16_000
     }
     enum Failure: Equatable { case boundExceeded, recognitionFailed, finalizationTimedOut }
@@ -26,7 +25,7 @@ final class VoiceSession {
         let text: String
         let sequence: Int
     }
-    typealias Correction = @MainActor (String, String?) async throws -> String
+    typealias Correction = @MainActor (VoicePolishInput) async throws -> VoicePolishDecision
     typealias Sleep = @MainActor (Duration) async throws -> Void
     private let limits: Limits
     private let sleep: Sleep
@@ -41,9 +40,13 @@ final class VoiceSession {
     private(set) var committedCount = 0
     private var stopped = false
     private var recognitionEnded = false
-    private var pending: [Segment] = []
+    private var pending = ""
+    private var threshold = 500
+    private var deferrals = 0
+    private var reportedHits = 0
     private var volatile = ""
-    private var previous: String?
+    private var previous = ""
+    private var previousRaw = ""
     private var rawFallback = false
     private var delivering = false
     private var worker: Task<Void, Never>?
@@ -93,13 +96,12 @@ final class VoiceSession {
         silenceTimer = timer(after: limits.silence, id: token) { $0.stop(id: token) }
     }
 
-    private var pendingText: String { pending.map(\.raw).joined() }
     private var nextCorrection: Correction? { stopped && stopTimer == nil ? nil : correct }
     var hasPendingCorrection: Bool { !pending.isEmpty && nextCorrection != nil }
 
     func receiveVolatile(_ text: String, id token: UUID) {
         guard id == token, !recognitionEnded, volatile != text else { return }
-        let preview = pendingText + text
+        let preview = pending + text
         guard preview.utf16.count <= limits.textUTF16 else { return finish(.failed(.boundExceeded)) }
         if !text.isEmpty { resetSilence(id: token) }
         volatile = text
@@ -112,18 +114,15 @@ final class VoiceSession {
         resetSilence(id: token)
         enqueue(text)
         guard id == token else { return }
-        if correct != nil { onPreview(pendingText) }
+        if correct != nil { onPreview(pending) }
         advance(id: token)
     }
 
     private func enqueue(_ text: String) {
-        guard pending.count < limits.segments, pendingText.utf16.count + text.utf16.count <= limits.textUTF16 else {
+        guard pending.utf16.count + text.utf16.count <= limits.textUTF16 else {
             return finish(.failed(.boundExceeded))
         }
-        let result = VoiceAliasRewriter.result(text, snapshot: aliases)
-        guard result.text.utf16.count <= limits.textUTF16 else { return finish(.failed(.boundExceeded)) }
-        pending.append(.init(raw: text, aliases: result))
-        if result.hitCount > 0 { onAliasHit(result.hitCount) }
+        pending += text
     }
 
     func stop(id token: UUID) {
@@ -144,7 +143,7 @@ final class VoiceSession {
         tailTimer?.cancel()
         if !volatile.isEmpty {
             volatile = ""
-            if !pending.isEmpty { onPreview(pendingText) }
+            if !pending.isEmpty { onPreview(pending) }
         }
         advance(id: token)
     }
@@ -172,7 +171,11 @@ final class VoiceSession {
 
     func recognitionFailed(id token: UUID) {
         guard id == token, !recognitionEnded else { return }
-        finish(.failed(.recognitionFailed))
+        guard !pending.isEmpty else { return finish(.failed(.recognitionFailed)) }
+        stopped = true
+        recognitionEnded = true
+        volatile = ""
+        flush(id: token)
     }
 
     func cancel(id token: UUID) {
@@ -182,57 +185,84 @@ final class VoiceSession {
 
     private func advance(id token: UUID) {
         guard id == token, !delivering, worker == nil else { return }
-        while let segment = pending.first {
-            if let correct = nextCorrection {
-                let context = previous
-                correctionTimer = timer(after: limits.correctionWait, id: token) { session in
-                    session.worker?.cancel()
-                    session.complete(nil, id: token)
-                }
-                worker = Task { [weak self] in
-                    guard !Task.isCancelled else { return }
-                    let text = try? await correct(segment.aliases.text, context)
-                    guard !Task.isCancelled else { return }
-                    self?.complete(text, id: token)
-                }
-                return
-            }
-            commit(nil)
-            guard id == token else { return }
+        guard !pending.isEmpty else {
+            if recognitionEnded { finish(.completed(usedRawFallback: rawFallback)) }
+            return
         }
-        if recognitionEnded { finish(.completed(usedRawFallback: rawFallback)) }
+        guard let correct = nextCorrection else {
+            commit(pending, corrected: nil, id: token)
+            advance(id: token)
+            return
+        }
+        let mode: VoicePolishInput.Mode
+        if recognitionEnded {
+            mode = committedCount == 0 ? .whole : .tail
+        } else {
+            guard !stopped, pending.count >= threshold else { return }
+            mode = .background
+        }
+        let batch = VoicePolishBatch(pending: pending, threshold: threshold, mode: mode,
+                                     aliases: aliases, left: previous, leftRaw: previousRaw)
+        correctionTimer = timer(after: limits.correctionWait, id: token) { session in
+            session.worker?.cancel()
+            session.complete(nil, batch: batch, id: token)
+        }
+        worker = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let decision: VoicePolishDecision?
+            do { decision = try await correct(batch.input) }
+            catch VoiceCorrectionClient.Failure.invalidResponse { decision = .wait }
+            catch { decision = nil }
+            guard !Task.isCancelled else { return }
+            self?.complete(decision, batch: batch, id: token)
+        }
+        reportHits(batch.segment.aliases.hitCount)
     }
 
-    private func complete(_ text: String?, id token: UUID) {
-        guard id == token, let segment = pending.first else { return }
+    private func complete(_ decision: VoicePolishDecision?, batch: VoicePolishBatch, id token: UUID) {
+        guard id == token else { return }
         worker = nil
         correctionTimer?.cancel()
-        let valid = text.flatMap { result -> String? in
-            guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  result.utf16.count <= limits.textUTF16,
-                  !Self.echoesPrevious(result, previous: previous, current: segment.aliases.text) else { return nil }
-            return result
+        if let decision, let prefix = batch.prefix(for: decision), prefix.text.utf16.count <= limits.textUTF16 {
+            commit(prefix.raw, corrected: prefix.text, id: token)
+        } else if decision != nil && batch.input.mode == .background && (stopped || deferrals < 2) {
+            deferrals += 1
+            threshold = batch.pendingCount + 40
+        } else {
+            commit(pending, corrected: nil, id: token)
         }
-        commit(valid)
         advance(id: token)
     }
 
-    private static func echoesPrevious(_ result: String, previous: String?, current: String) -> Bool {
-        guard let previous else { return false }
-        func words(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber }.lowercased() }
-        let prefix = words(previous)
-        return !prefix.isEmpty && words(result).hasPrefix(prefix) && !words(current).hasPrefix(prefix)
+    private func reportHits(_ count: Int) {
+        let newHits = count - reportedHits
+        guard newHits > 0 else { return }
+        reportedHits = count
+        onAliasHit(newHits)
     }
 
-    private func commit(_ corrected: String?) {
-        let segment = pending.removeFirst()
-        if correct != nil && corrected == nil { rawFallback = true }
-        previous = segment.raw
-        committedCount += 1
+    private func commit(_ raw: String, corrected: String?, id token: UUID) {
+        var result = VoiceAliasRewriter.result(raw, snapshot: aliases)
+        if result.text.utf16.count > limits.textUTF16 {
+            result = VoiceAliasRewriter.result(raw, snapshot: .unknown())
+        }
+        let segment = Segment(raw: raw, aliases: result)
+        let text = corrected ?? result.text
         delivering = true
-        onCommit(.init(segment: segment, text: corrected ?? segment.aliases.text, sequence: committedCount))
-        delivering = false
-        let preview = pendingText + volatile
+        defer { delivering = false }
+        reportHits(result.hitCount)
+        guard id == token else { return }
+        reportedHits -= result.hitCount
+        pending.removeFirst(raw.count)
+        threshold = 100
+        deferrals = 0
+        if correct != nil && corrected == nil { rawFallback = true }
+        previous = String(text.suffix(120))
+        previousRaw = String(raw.suffix(120))
+        committedCount += 1
+        onCommit(.init(segment: segment, text: text, sequence: committedCount))
+        guard id == token else { return }
+        let preview = pending + volatile
         if !preview.isEmpty { onPreview(preview) }
     }
 
@@ -247,8 +277,12 @@ final class VoiceSession {
         tailTimer?.cancel()
         correctionTimer?.cancel()
         stopTimer?.cancel()
-        pending = []
-        previous = nil
+        pending = ""
+        threshold = 500
+        deferrals = 0
+        reportedHits = 0
+        previous = ""
+        previousRaw = ""
         volatile = ""
         onFinish(outcome)
     }

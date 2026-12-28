@@ -110,6 +110,8 @@ struct VoiceControllerTests {
         await activationBeforeDeactivation()
         await activationDuringInitialCapture()
         try await applicationPolishRouting()
+        await wholeUtterance()
+        await recognitionFailure()
         await deliveryAndFallback()
         await cancellationAndIdentity()
         await reentrancy()
@@ -454,9 +456,9 @@ struct VoiceControllerTests {
                 .init(generation: 1, revision: 1, availability: .available,
                       entries: [.init(code: "codux", text: "Codex", commits: 1)])
             }
-            h.controller.voice.correctionOverride = { text, _ in
+            h.controller.voice.correctionOverride = { input, _, _ in
                 try await Task.sleep(for: .seconds(1))
-                return text
+                return .commit(text: input.source, keepFrom: nil, newParagraph: false)
             }
             var events: [QualityEffectivenessEvent] = []
             h.controller.voice.recordEffectiveness = { events.append($0) }
@@ -480,7 +482,9 @@ struct VoiceControllerTests {
                 .init(generation: 1, revision: 1, availability: .available,
                       entries: [.init(code: "codux", text: "Codex", commits: 1)])
             }
-            h.controller.voice.correctionOverride = { _, _ in "用产品。" }
+            h.controller.voice.correctionOverride = { _, _, _ in
+                .commit(text: "用产品。", keepFrom: nil, newParagraph: false)
+            }
             var events: [QualityEffectivenessEvent] = []
             h.controller.voice.recordEffectiveness = { events.append($0) }
             await finish(h, raw: "用 codux。")
@@ -1028,7 +1032,7 @@ struct VoiceControllerTests {
     @MainActor static func fixtureBypassesCorrection() async {
         let h = VoiceHarness(voiceService: VoiceRecognitionFixture(mode: .final)); defer { h.close() }
         h.settings.voicePolishEnabled = true
-        h.controller.voice.correctionOverride = { _, _ in
+        h.controller.voice.correctionOverride = { _, _, _ in
             preconditionFailure("Fixture must never invoke correction or network transport")
         }
         h.key()
@@ -1121,12 +1125,83 @@ struct VoiceControllerTests {
         check(replacement.client.document == "前🙂" && replacement.client.mutations.isEmpty)
     }
 
+    @MainActor static func wholeUtterance() async {
+        for polish in [false, true] {
+            let h = VoiceHarness()
+            defer { h.close() }
+            h.settings.voicePolishEnabled = polish
+            h.client.document = "A旧文B"
+            h.client.selection = NSRange(location: 1, length: 2)
+            var requests: [String] = []
+            h.controller.voice.correctionOverride = { input, _, format in
+                check(input.mode == .whole && input.left.isEmpty && input.leftRaw.isEmpty && input.look.isEmpty)
+                check(!format.traditional && !format.englishPunctuation && format.cornerQuotes)
+                requests.append(input.source)
+                return .commit(text: input.source + "。", keepFrom: nil, newParagraph: false)
+            }
+            await h.start()
+            let callbacks = h.fake.callbacks!
+            let pieces = ["试试新的语音", "输", "入", "功", "能"]
+            for (index, piece) in pieces.enumerated() {
+                callbacks.onFinal(piece)
+                await Task.yield()
+                check(requests.isEmpty && h.client.insertions.count == (polish ? 0 : index + 1))
+                check(h.client.document == "A" + pieces.prefix(index + 1).joined() + "B")
+            }
+            h.toggle()
+            callbacks.onFinalized()
+            for _ in 0..<100 where h.controller.voice.isActive { try? await Task.sleep(for: .milliseconds(5)) }
+            check(!h.controller.voice.isActive && h.client.mark.location == NSNotFound)
+            check(requests == (polish ? [pieces.joined()] : []))
+            check(h.client.insertions.count == (polish ? 1 : pieces.count))
+            check(h.client.document == "A试试新的语音输入功能" + (polish ? "。" : "") + "B")
+        }
+    }
+
+    @MainActor static func recognitionFailure() async {
+        for scenario in ["recording", "stopped", "focus", "secure"] {
+            let h = VoiceHarness()
+            defer { h.close() }
+            h.settings.voicePolishEnabled = true
+            var resume: CheckedContinuation<Void, Never>?
+            var returned = false
+            h.controller.voice.correctionOverride = { _, _, _ in
+                await withCheckedContinuation { resume = $0 }
+                returned = true
+                return .commit(text: "过期", keepFrom: nil, newParagraph: false)
+            }
+            await h.start()
+            let callbacks = h.fake.callbacks!
+            let final = String(repeating: "定", count: 500)
+            callbacks.onFinal(final)
+            for _ in 0..<20 where resume == nil { await Task.yield() }
+            check(resume != nil)
+            callbacks.onVolatile("临时")
+            if scenario != "recording" { h.toggle() }
+            let other = RecordingClient(document: "新字段")
+            if scenario == "focus" { h.focused = other }
+            if scenario == "secure" { h.secure = true }
+            callbacks.onFailure()
+            callbacks.onFinal("过期")
+            callbacks.onFinalized()
+            resume?.resume()
+            for _ in 0..<20 where !returned { await Task.yield() }
+            check(returned && !h.controller.voice.isActive)
+            if scenario == "focus" || scenario == "secure" {
+                check(h.client.insertions.isEmpty && other.mutations.isEmpty)
+            } else {
+                check(h.client.document == "前🙂" + final && h.client.insertions.count == 1)
+                check(h.client.mark.location == NSNotFound && h.status.visible == .voiceFallback)
+            }
+        }
+    }
+
     @MainActor static func deliveryAndFallback() async {
         let h = VoiceHarness(); defer { h.close() }
         h.settings.voicePolishEnabled = true
         var correctionRequests: [(String, VoicePolishPrompt.Style)] = []
-        h.controller.voice.correctionOverride = { text, style in
-            correctionRequests.append((text, style))
+        h.controller.voice.correctionOverride = { input, style, _ in
+            correctionRequests.append((input.source, style))
             throw VoiceCorrectionClient.Failure.network
         }
         await h.start()
@@ -1138,18 +1213,20 @@ struct VoiceControllerTests {
         check(h.client.document == "前🙂你好🙂", "Rime refresh cannot erase voice mark")
         callbacks.onFinal("你好")
         callbacks.onFinal("🙂")
-        for _ in 0..<100 where h.client.insertions.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
-        check(correctionRequests.map { $0.0 } == ["你好", "🙂"])
-        check(correctionRequests.allSatisfy { $0.1 == .defaultStyle })
-        check(h.controller.voice.isActive && h.client.document == "前🙂你好🙂" && h.client.insertions.count == 2)
+        check(correctionRequests.isEmpty && h.client.insertions.isEmpty)
+        check(h.controller.voice.isActive && h.client.document == "前🙂你好🙂")
         h.key()
         callbacks.onFinalized()
+        for _ in 0..<100 where h.controller.voice.isActive { try? await Task.sleep(for: .milliseconds(5)) }
+        check(correctionRequests.map { $0.0 } == ["你好🙂"])
+        check(correctionRequests.allSatisfy { $0.1 == .defaultStyle })
+        check(h.client.document == "前🙂你好🙂" && h.client.insertions.count == 1)
         check(h.client.insertions.allSatisfy { $0.replacementRange == NSRange(location: NSNotFound, length: 0) })
         check(h.client.mark.location == NSNotFound && !h.controller.voice.isActive)
         callbacks.onFinalized()
-        check(h.client.insertions.count == 2 && h.status.values.contains(.voiceFallback))
-        check(h.client.lengthReads == 2 && h.client.requests == [
-            NSRange(location: 3, length: 2), NSRange(location: 5, length: 2)
+        check(h.client.insertions.count == 1 && h.status.values.contains(.voiceFallback))
+        check(h.client.lengthReads == 1 && h.client.requests == [
+            NSRange(location: 3, length: 4)
         ], "Voice reads back only the bounded inserted range for each correction observation")
     }
 
@@ -1176,7 +1253,10 @@ struct VoiceControllerTests {
             }
             defer { h.close() }
             var requests: [(String, VoicePolishPrompt.Style)] = []
-            h.controller.voice.correctionOverride = { text, style in requests.append((text, style)); return text }
+            h.controller.voice.correctionOverride = { input, style, _ in
+                requests.append((input.source, style))
+                return .commit(text: input.source, keepFrom: nil, newParagraph: false)
+            }
             await h.start()
             h.fake.callbacks?.onFinal("第一")
             h.key()
@@ -1184,14 +1264,19 @@ struct VoiceControllerTests {
             h.fake.callbacks?.onFinalized()
             try? await Task.sleep(for: .milliseconds(20))
             let expected: VoicePolishPrompt.Style = scenario == "enabled" ? .custom("Custom style") : .defaultStyle
-            check(requests.map { $0.0 } == ["第一", "第二"] && requests.allSatisfy { $0.1 == expected },
+            check(requests.map { $0.0 } == ["第一第二"] && requests.allSatisfy { $0.1 == expected },
                   "\(scenario) resolves one exact session style")
         }
 
         let snapshot = try configuredHarness(prompt: "Style at start"); defer { snapshot.close() }
         var snapshotRequests: [(String, VoicePolishPrompt.Style)] = []
-        snapshot.controller.voice.correctionOverride = { text, style in
-            snapshotRequests.append((text, style)); return text
+        snapshot.settings.setInputOption(.traditional, enabled: true)
+        snapshot.settings.setInputOption(.englishPunctuation, enabled: true)
+        snapshot.settings.setInputOption(.cornerQuotes, enabled: false)
+        snapshot.controller.voice.correctionOverride = { input, style, format in
+            check(format.traditional && format.englishPunctuation && !format.cornerQuotes)
+            snapshotRequests.append((input.source, style))
+            return .commit(text: input.source, keepFrom: nil, newParagraph: false)
         }
         await snapshot.start()
         NotificationCenter.default.removeObserver(snapshot.controller, name: .settingsDidChange,
@@ -1199,6 +1284,9 @@ struct VoiceControllerTests {
         _ = try snapshot.settings.saveVoicePolishRule(originalBundleIdentifier: "inkflow.recording-client",
             bundleIdentifier: "inkflow.recording-client", displayName: "Target App", isEnabled: true,
             prompt: "Style changed later")
+        snapshot.settings.setInputOption(.traditional, enabled: false)
+        snapshot.settings.setInputOption(.englishPunctuation, enabled: false)
+        snapshot.settings.setInputOption(.cornerQuotes, enabled: true)
         snapshot.key()
         snapshot.fake.callbacks?.onFinal("快照转写")
         snapshot.fake.callbacks?.onFinalized()
@@ -1208,7 +1296,10 @@ struct VoiceControllerTests {
 
         let disabled = VoiceHarness(); defer { disabled.close() }
         var disabledRequests = 0
-        disabled.controller.voice.correctionOverride = { _, _ in disabledRequests += 1; return "unexpected" }
+        disabled.controller.voice.correctionOverride = { _, _, _ in
+            disabledRequests += 1
+            return .commit(text: "unexpected", keepFrom: nil, newParagraph: false)
+        }
         await disabled.start()
         disabled.key()
         disabled.fake.callbacks?.onFinal("离线原文")
@@ -1718,8 +1809,9 @@ struct VoiceControllerTests {
     @MainActor static func correctingCancellation() async {
         let h = VoiceHarness(); defer { h.close() }
         h.settings.voicePolishEnabled = true
-        h.controller.voice.correctionOverride = { _, _ in
-            try await Task.sleep(for: .seconds(30)); return "迟到润色"
+        h.controller.voice.correctionOverride = { _, _, _ in
+            try await Task.sleep(for: .seconds(30))
+            return .commit(text: "迟到润色", keepFrom: nil, newParagraph: false)
         }
         await h.start()
         let callbacks = h.fake.callbacks!

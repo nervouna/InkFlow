@@ -15,7 +15,8 @@ struct VoiceForeground: Equatable {
 
 @MainActor
 final class IFInputControllerVoice {
-    typealias CorrectionOverride = @MainActor (String, VoicePolishPrompt.Style) async throws -> String
+    typealias CorrectionOverride = @MainActor (VoicePolishInput, VoicePolishPrompt.Style,
+                                               VoicePolishFormat) async throws -> VoicePolishDecision
     private struct Target {
         let client: IMKTextInput
         let proxy: ObjectIdentifier
@@ -282,39 +283,7 @@ final class IFInputControllerVoice {
         target = captured
         selectedTextTransaction = !unknownSelection && selection.length > 0
         nativeGeneration = snapshot.generation; stopped = false; ownsVoiceMark = false
-        let configuration = controller.settings.smart.configuration
-        let style: VoicePolishPrompt.Style
-        if let rule = controller.settings.enabledVoicePolishRule(for: captured.app.bundleID) {
-            style = .custom(rule.prompt)
-        } else {
-            style = .defaultStyle
-        }
-        let correctionOverride = correctionOverride
-        let polish = controller.settings.voicePolishEnabled && !(controller.settings.voice.service is VoiceRecognitionFixture)
-        var sequence = 0
-        var correct: VoiceSession.Correction?
-        if polish { correct = { [weak self] text, previous in
-            guard let self, self.epoch == expected, let id = self.token else { throw CancellationError() }
-            sequence += 1
-            let index = sequence, started = ContinuousClock.now
-            VoiceDiagnostics.emit(.correcting, id: id, sequence: index)
-            do {
-                let result: String
-                if let correctionOverride { result = try await correctionOverride(text, style) }
-                else {
-                    result = try await VoiceCorrectionClient().correct(text: text, previous: previous,
-                                                                        style: style, configuration: configuration)
-                }
-                try Task.checkCancellation()
-                let duration = started.duration(to: .now).components
-                VoiceDiagnostics.emit(.corrected, id: id, milliseconds: Int(duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000), sequence: index)
-                return result
-            } catch {
-                VoiceDiagnostics.emit(Task.isCancelled || error is CancellationError ? .cancelled : .fallback,
-                    id: id, reason: .correction, sequence: index, error: error)
-                throw error
-            }
-        } }
+        let correct = correction(settings: controller.settings, app: captured.app, epoch: expected)
         var showingCorrection: Bool?
         let updateStoppedStatus = { [weak self] in
             guard let self, self.epoch == expected, self.stopped, let session = self.session else { return }
@@ -372,6 +341,49 @@ final class IFInputControllerVoice {
                 }, meter: meter)
             self.controller?.settings.voice.service.start(id: id, snapshot: snapshot.includingCustomPhrases(phrases), callbacks: callbacks)
             if self.epoch == expected, self.stopped { self.controller?.settings.voice.service.stop(id: id) }
+        }
+    }
+
+    private func correction(settings: IFSettings, app: VoiceForeground, epoch expected: UInt64)
+        -> VoiceSession.Correction? {
+        guard settings.voicePolishEnabled, !(settings.voice.service is VoiceRecognitionFixture) else { return nil }
+        let configuration = settings.smart.configuration
+        let style: VoicePolishPrompt.Style
+        if let rule = settings.enabledVoicePolishRule(for: app.bundleID) {
+            style = .custom(rule.prompt)
+        } else {
+            style = .defaultStyle
+        }
+        let options = settings.inputPreferences
+        let format = VoicePolishFormat(traditional: options[.traditional],
+                                      englishPunctuation: options[.englishPunctuation],
+                                      cornerQuotes: options[.cornerQuotes])
+        let correctionOverride = correctionOverride
+        var sequence = 0
+        return { [weak self] input in
+            guard let self, self.epoch == expected, let id = self.token else { throw CancellationError() }
+            sequence += 1
+            let index = sequence
+            let started = ContinuousClock.now
+            VoiceDiagnostics.emit(.correcting, id: id, sequence: index)
+            do {
+                let result: VoicePolishDecision
+                if let correctionOverride {
+                    result = try await correctionOverride(input, style, format)
+                } else {
+                    result = try await VoiceCorrectionClient().correct(input: input, style: style, format: format,
+                                                                        configuration: configuration)
+                }
+                try Task.checkCancellation()
+                let duration = started.duration(to: .now).components
+                let ms = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
+                VoiceDiagnostics.emit(.corrected, id: id, milliseconds: Int(ms), sequence: index)
+                return result
+            } catch {
+                VoiceDiagnostics.emit(Task.isCancelled || error is CancellationError ? .cancelled : .fallback,
+                    id: id, reason: .correction, sequence: index, error: error)
+                throw error
+            }
         }
     }
 
