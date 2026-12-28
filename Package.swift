@@ -212,7 +212,7 @@ let package = Package(
         executableTestTarget("DiagnosticArchiveTests"),
         executableTestTarget("AppleVoiceRecognizerTests"),
         executableTestTarget("BundleArtifactSmokeTests", dependencies: ["InkFlowDomain", "InkFlowRime"]),
-        executableTestTarget("VoiceSessionTests"),
+        executableTestTarget("VoiceSessionTests", dependencies: standardTestDependencies + ["InkFlowAITestSupport"]),
         executableTestTarget("VoiceControllerTests"),
         executableTestTarget("TerminationTests"),
         .target(name: "InkFlowPortable", path: "Core/Sources/InkFlowPortable",

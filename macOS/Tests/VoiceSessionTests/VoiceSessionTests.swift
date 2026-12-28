@@ -337,6 +337,7 @@ struct VoiceSessionTests {
         let system = followupMessages[0]["content"]!
         precondition(system.contains(customStyle) && system.contains("只读前文") && !system.contains("上下文"))
         precondition(followupMessages[1]["content"] == "只读前文：上下文\n当前片段：当前")
+        try await VoicePolishTests.run()
         print("Voice session and transport tests passed")
     }
 }
