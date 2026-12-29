@@ -263,8 +263,9 @@ struct VoiceSessionTests {
         bounds()
         try await orderedPreview()
         let configuration = AISuggestionConfiguration(baseURL: "https://api.deepseek.com/v1", apiKey: "fixture", model: "deepseek-v4-flash")
+        let format = VoicePolishFormat(InputPreferences())
         let request = try VoiceCorrectionClient.makeRequest(text: "测试", style: .defaultStyle,
-                                                            configuration: configuration)
+                                                            format: format, configuration: configuration)
         let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
         let messages = body["messages"] as! [[String: String]]
         precondition(request.url!.path == "/v1/chat/completions")
@@ -279,13 +280,18 @@ struct VoiceSessionTests {
         precondition(messages[1] == ["role": "user", "content": "测试"],
                      "The transcript must remain the sole user message")
         let customStyle = "Organize long dictation into short paragraphs and useful headings."
+        let options = InputPreferences([.traditional: true, .englishPunctuation: true, .cornerQuotes: false])
+        let customFormat = VoicePolishFormat(options)
         let customRequest = try VoiceCorrectionClient.makeRequest(text: "用户完整转写", style: .custom(customStyle),
-            configuration: configuration)
+            format: customFormat, configuration: configuration)
         let customBody = try JSONSerialization.jsonObject(with: customRequest.httpBody!) as! [String: Any]
         let customMessages = customBody["messages"] as! [[String: String]]
         precondition(customMessages.count == 2 && customMessages.map { $0["role"]! } == ["system", "user"])
         precondition(customMessages[0]["content"]!.contains(VoicePolishPrompt.immutableContract))
         precondition(customMessages[0]["content"]!.contains(customStyle))
+        let instructions = customMessages[0]["content"]!
+        precondition(instructions.contains("繁体") && instructions.contains("英文标点"))
+        precondition(!instructions.contains("简体") && !instructions.contains("中文标点"))
         precondition(!customMessages[0]["content"]!.contains(VoicePolishPrompt.defaultStyle),
                      "A custom style replaces rather than appends the conservative default style")
         precondition(!customMessages[0]["content"]!.contains("不加标题"),
@@ -313,28 +319,30 @@ struct VoiceSessionTests {
                                     ("https://example.org/v1/chat/completions/", "https://example.org/v1/chat/completions")] {
             let config = AISuggestionConfiguration(baseURL: baseURL, apiKey: "ollama", model: "local-model")
             let generic = try VoiceCorrectionClient.makeRequest(text: "测试", style: .defaultStyle,
-                                                                configuration: config)
+                                                                format: format, configuration: config)
             let genericBody = try JSONSerialization.jsonObject(with: generic.httpBody!) as! [String: Any]
             precondition(config.isComplete && generic.url?.absoluteString == endpoint)
             precondition(generic.value(forHTTPHeaderField: "Authorization") == "Bearer ollama")
             precondition(genericBody["thinking"] == nil, "Generic services do not receive DeepSeek-only fields")
         }
         let otherModel = try VoiceCorrectionClient.makeRequest(text: "测试", style: .defaultStyle,
-            configuration: .init(baseURL: "https://api.deepseek.com", apiKey: "fixture", model: "other-model"))
+            format: format, configuration: .init(baseURL: "https://api.deepseek.com", apiKey: "fixture",
+                                                  model: "other-model"))
         let otherModelBody = try JSONSerialization.jsonObject(with: otherModel.httpBody!) as! [String: Any]
         precondition(otherModelBody["thinking"] == nil)
         for baseURL in ["file:///tmp/model", "https://user:password@example.org", "https://example.org?key=fixture", "https://example.org/#fragment"] {
             do {
                 _ = try VoiceCorrectionClient.makeRequest(text: "test", style: .defaultStyle,
-                    configuration: .init(baseURL: baseURL, apiKey: "fixture", model: "model"))
+                    format: format, configuration: .init(baseURL: baseURL, apiKey: "fixture", model: "model"))
                 preconditionFailure("Accepted unsupported endpoint")
             } catch { precondition(error as? VoiceCorrectionClient.Failure == .invalidConfiguration) }
         }
         let followup = try VoiceCorrectionClient.makeRequest(text: "当前", previous: "上下文",
-            style: .custom(customStyle), configuration: configuration)
+            style: .custom(customStyle), format: customFormat, configuration: configuration)
         let followupBody = try JSONSerialization.jsonObject(with: followup.httpBody!) as! [String: Any]
         let followupMessages = followupBody["messages"] as! [[String: String]]
         let system = followupMessages[0]["content"]!
+        precondition(system.contains("繁体") && system.contains("英文标点"))
         precondition(system.contains(customStyle) && system.contains("只读前文") && !system.contains("上下文"))
         precondition(followupMessages[1]["content"] == "只读前文：上下文\n当前片段：当前")
         try await VoicePolishTests.run()

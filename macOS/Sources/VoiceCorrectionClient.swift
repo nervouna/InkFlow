@@ -17,9 +17,8 @@ struct VoiceCorrectionClient: Sendable {
     init(session: URLSession? = nil) { self.session = session ?? Self.sharedSession }
 
     static func makeRequest(text: String, previous: String? = nil, style: VoicePolishPrompt.Style,
-                            configuration: AISuggestionConfiguration) throws -> URLRequest {
+                            format: VoicePolishFormat, configuration: AISuggestionConfiguration) throws -> URLRequest {
         let input = VoicePolishInput(mode: .whole, source: text, left: "", leftRaw: previous ?? "", look: "")
-        let format = VoicePolishFormat(traditional: false, englishPunctuation: false, cornerQuotes: true)
         return try makeRequest(input: input, style: style, format: format, configuration: configuration)
     }
 
@@ -58,10 +57,10 @@ struct VoiceCorrectionClient: Sendable {
         return request
     }
 
-    func correct(text: String, previous: String?, style: VoicePolishPrompt.Style,
+    func correct(text: String, previous: String?, style: VoicePolishPrompt.Style, format: VoicePolishFormat,
                  configuration: AISuggestionConfiguration) async throws -> String {
         try Task.checkCancellation()
-        let request = try Self.makeRequest(text: text, previous: previous, style: style,
+        let request = try Self.makeRequest(text: text, previous: previous, style: style, format: format,
                                            configuration: configuration)
         return try await send(request)
     }
