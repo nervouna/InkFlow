@@ -4,6 +4,13 @@ import InkFlowDomain
 import Carbon
 import Combine
 
+extension VoicePolishFormat {
+    init(_ options: InputPreferences) {
+        self.init(traditional: options[.traditional], englishPunctuation: options[.englishPunctuation],
+                  cornerQuotes: options[.cornerQuotes])
+    }
+}
+
 struct VoiceForeground: Equatable {
     let bundleID: String
     let pid: pid_t
@@ -289,6 +296,7 @@ final class IFInputControllerVoice {
         } else {
             style = .defaultStyle
         }
+        let format = VoicePolishFormat(controller.settings.inputPreferences)
         let correctionOverride = correctionOverride
         let polish = controller.settings.voicePolishEnabled && !(controller.settings.voice.service is VoiceRecognitionFixture)
         var sequence = 0
@@ -302,8 +310,8 @@ final class IFInputControllerVoice {
                 let result: String
                 if let correctionOverride { result = try await correctionOverride(text, style) }
                 else {
-                    result = try await VoiceCorrectionClient().correct(text: text, previous: previous,
-                                                                        style: style, configuration: configuration)
+                    result = try await VoiceCorrectionClient().correct(text: text, previous: previous, style: style,
+                                                                        format: format, configuration: configuration)
                 }
                 try Task.checkCancellation()
                 let duration = started.duration(to: .now).components
