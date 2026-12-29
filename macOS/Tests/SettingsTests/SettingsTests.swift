@@ -105,6 +105,7 @@ struct SettingsTests {
         check(settings.candidateCount == 5 && settings.fontSize == 14)
         try customPhrases(defaults: defaults, settings: settings)
         try voicePolishRules()
+        try voiceTerms()
         try voicePolishApplicationDescriptor()
         await UpdateTests.run()
         try await feedbackReports()

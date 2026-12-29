@@ -110,6 +110,7 @@ struct VoiceControllerTests {
         await activationBeforeDeactivation()
         await activationDuringInitialCapture()
         try await applicationPolishRouting()
+        try await voiceTerms()
         await deliveryAndFallback()
         await cancellationAndIdentity()
         await reentrancy()

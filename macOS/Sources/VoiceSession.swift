@@ -24,6 +24,7 @@ final class VoiceSession {
     struct Commit {
         let segment: Segment
         let text: String
+        let usedVoiceTerms: Bool
         let sequence: Int
     }
     typealias Correction = @MainActor (String, String?) async throws -> String
@@ -32,6 +33,7 @@ final class VoiceSession {
     private let sleep: Sleep
     private let aliases: VoiceAliasSnapshot
     private let onAliasHit: (Int) -> Void
+    private let terms: VoiceTerms
     private let correct: Correction?
     private let onPreview: (String) -> Void
     private let onCommit: (Commit) -> Void
@@ -55,6 +57,7 @@ final class VoiceSession {
 
     init(limits: Limits = .init(), sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
          aliases: VoiceAliasSnapshot = .unknown(), onAliasHit: @escaping (Int) -> Void = { _ in },
+         terms: VoiceTerms = VoiceTerms(),
          correct: Correction? = nil,
          onPreview: @escaping (String) -> Void,
          onCommit: @escaping (Commit) -> Void,
@@ -64,6 +67,7 @@ final class VoiceSession {
         self.sleep = sleep
         self.aliases = aliases
         self.onAliasHit = onAliasHit
+        self.terms = terms
         self.correct = correct
         self.onPreview = onPreview
         self.onCommit = onCommit
@@ -230,7 +234,10 @@ final class VoiceSession {
         previous = segment.raw
         committedCount += 1
         delivering = true
-        onCommit(.init(segment: segment, text: corrected ?? segment.aliases.text, sequence: committedCount))
+        let final = corrected ?? segment.aliases.text
+        let expanded = terms.expand(final, limit: limits.textUTF16)
+        onCommit(.init(segment: segment, text: expanded ?? final, usedVoiceTerms: expanded != nil,
+                       sequence: committedCount))
         delivering = false
         let preview = pendingText + volatile
         if !preview.isEmpty { onPreview(preview) }
