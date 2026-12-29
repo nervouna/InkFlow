@@ -4,6 +4,13 @@ import InkFlowDomain
 import Carbon
 import Combine
 
+extension VoicePolishFormat {
+    init(_ options: InputPreferences) {
+        self.init(traditional: options[.traditional], englishPunctuation: options[.englishPunctuation],
+                  cornerQuotes: options[.cornerQuotes])
+    }
+}
+
 struct VoiceForeground: Equatable {
     let bundleID: String
     let pid: pid_t
@@ -354,10 +361,7 @@ final class IFInputControllerVoice {
         } else {
             style = .defaultStyle
         }
-        let options = settings.inputPreferences
-        let format = VoicePolishFormat(traditional: options[.traditional],
-                                      englishPunctuation: options[.englishPunctuation],
-                                      cornerQuotes: options[.cornerQuotes])
+        let format = VoicePolishFormat(settings.inputPreferences)
         let correctionOverride = correctionOverride
         var sequence = 0
         return { [weak self] input in
