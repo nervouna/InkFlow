@@ -16,12 +16,6 @@ struct VoiceCorrectionClient: Sendable {
 
     init(session: URLSession? = nil) { self.session = session ?? Self.sharedSession }
 
-    static func makeRequest(text: String, previous: String? = nil, style: VoicePolishPrompt.Style,
-                            format: VoicePolishFormat, configuration: AISuggestionConfiguration) throws -> URLRequest {
-        let input = VoicePolishInput(mode: .whole, source: text, left: "", leftRaw: previous ?? "", look: "")
-        return try makeRequest(input: input, style: style, format: format, configuration: configuration)
-    }
-
     static func makeRequest(input: VoicePolishInput, style: VoicePolishPrompt.Style,
                             format: VoicePolishFormat, configuration: AISuggestionConfiguration) throws -> URLRequest {
         guard let url = try? AIChatCompletionsClient.completionURL(configuration: configuration) else {
@@ -30,15 +24,12 @@ struct VoiceCorrectionClient: Sendable {
         let fields = ["source": input.source, "left": input.left, "leftRaw": input.leftRaw, "look": input.look]
         guard !input.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               fields.values.allSatisfy({ $0.utf16.count <= 16_000 }) else { throw Failure.invalidResponse }
-        var systemMessage = VoicePolishPrompt.systemMessage(style: style, format: format, input: input)
+        let systemMessage = VoicePolishPrompt.systemMessage(style: style, format: format, input: input)
         let content: String
-        if input.mode != .whole {
-            content = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
-        } else if !input.leftRaw.isEmpty {
-            systemMessage += "\n用户消息包含只读前文和当前片段。前文只供理解，不输出、不改写前文，只输出当前片段的修正文。"
-            content = "只读前文：\(input.leftRaw)\n当前片段：\(input.source)"
-        } else {
+        if input.mode == .whole {
             content = input.source
+        } else {
+            content = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
         }
         let thinking = input.mode == .background
         var body: [String: Any] = ["model": configuration.model, "stream": false,
@@ -55,14 +46,6 @@ struct VoiceCorrectionClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
-    }
-
-    func correct(text: String, previous: String?, style: VoicePolishPrompt.Style, format: VoicePolishFormat,
-                 configuration: AISuggestionConfiguration) async throws -> String {
-        try Task.checkCancellation()
-        let request = try Self.makeRequest(text: text, previous: previous, style: style, format: format,
-                                           configuration: configuration)
-        return try await send(request)
     }
 
     func correct(input: VoicePolishInput, style: VoicePolishPrompt.Style, format: VoicePolishFormat,

@@ -50,6 +50,15 @@ struct VoiceLexiconTests {
                      "Voice aliases require exact ASCII token boundaries")
         precondition(VoiceAliasRewriter.apply("codux", snapshot: .unknown()) == "codux",
                      "Unknown alias evidence preserves finalized ASR")
+        let variable = VoiceAliasSnapshot(status: "ok", rows: "cdx\tCodex\t1\nswiftui\tSwiftUI\t1\n",
+                                          generation: 2, revision: 3)
+        let original = "🙂cdx 和 swiftui。"
+        let mapped = VoiceAliasRewriter.result(original, snapshot: variable)
+        precondition(mapped.rawPrefix(throughUTF16: 1, in: original) == nil)
+        precondition(mapped.rawPrefix(throughUTF16: 3, in: original) == nil)
+        precondition(mapped.rawPrefix(throughUTF16: 7, in: original) == "🙂cdx")
+        precondition(mapped.rawPrefix(throughUTF16: 11, in: original) == nil)
+        precondition(mapped.rawPrefix(throughUTF16: 17, in: original) == "🙂cdx 和 swiftui")
         let ambiguous = VoiceAliasSnapshot(status: "ok", rows: "codux\tCodex\t1\ncodux\tCODEX\t1\n",
                                            generation: 2, revision: 4)
         precondition(VoiceAliasRewriter.apply("codux", snapshot: ambiguous) == "codux",
