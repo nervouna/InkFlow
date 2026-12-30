@@ -1616,9 +1616,11 @@ def parser():
 def main(argv=None):
     try:
         args = parser().parse_args(argv)
-        if (args.since and args.until and datetime.fromisoformat(args.since)
-                >= datetime.fromisoformat(args.until)):
-            raise QueryError('--since must be earlier than the exclusive --until boundary.')
+        if args.since and args.until:
+            since = datetime.fromisoformat(args.since.replace('Z', '+00:00'))
+            until = datetime.fromisoformat(args.until.replace('Z', '+00:00'))
+            if since >= until:
+                raise QueryError('--since must be earlier than the exclusive --until boundary.')
         if args.command == 'export':
             if any(getattr(args, key) is not None for key in ('since', 'until', 'app', 'config', 'ranking_config', 'kind')):
                 raise QueryError('Export includes all retained records; query filters apply only during analysis.')

@@ -2025,6 +2025,18 @@ class QueryTests(unittest.TestCase):
         self.assertEqual((both_summary['commits_with_window'], both_summary['reverted_commits'],
                           both_summary['revert_rate']), (44, 20, 20 / 44))
 
+    def test_recording_window_orders_instants_across_offsets(self):
+        start = '2026-09-07T00:00:00+08:00'
+        end = '2026-09-06T16:00:00.000001Z'
+        summary = self.result('summary', '--since', start, '--until', end)
+        self.assertEqual(summary['coverage']['compositions'], 21)
+
+    def test_recording_window_rejects_equal_and_reversed_instants(self):
+        for start in ('2026-09-07T00:00:00+08:00', '2026-09-07T00:00:00.000001+08:00'):
+            with self.subTest(start=start):
+                error = self.run_cli('summary', '--since', start, '--until', STAMP, success=False)
+                self.assertIn('--since must be earlier than the exclusive --until boundary.', error)
+
     def test_recording_window_run_gap_and_cumulative_counters(self):
         path = Path(self.temp.name) / 'runs.sqlite3'
         with contextlib.closing(empty_db(path)) as db:
