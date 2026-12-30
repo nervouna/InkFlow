@@ -2,9 +2,10 @@
 """Read-only queries for InkFlow quality schema v4 (stdlib only)."""
 import argparse
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
 import csv
 from copy import copy
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from html import escape
 from math import sqrt
@@ -14,6 +15,7 @@ from pathlib import Path
 import sqlite3
 from statistics import NormalDist, median
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1472,11 +1474,15 @@ def replay_timeline(db, cases):
 
 def replay_cases(db, args):
     sql, parameters = ctes(args)
+    parameters['measurement'] = getattr(args, 'measurement', None)
+    track_days = args.formal or parameters['measurement'] is not None
     decisions = db.execute(sql + f""", retypes AS (
         SELECT d.id AS replacement_id, d.composition_id,
           json_extract(d.snapshot_json,'$.rawInput') AS raw_input, d.selected_text, m.text AS commit_text
         FROM candidate_decisions d JOIN commits m ON m.id=d.commit_id LEFT JOIN windows w ON w.commit_id=m.id
-        WHERE d.composition_id IN (SELECT carrier_id FROM windows) AND d.regular_ranked_selection=1
+        WHERE (:measurement IS NULL OR d.config_revision_id IN
+              (SELECT id FROM config_revisions WHERE measurement_fingerprint=:measurement))
+          AND d.composition_id IN (SELECT carrier_id FROM windows) AND d.regular_ranked_selection=1
           AND d.trigger IN ('space','digit','panel') AND d.outcome='committed' AND NOT COALESCE({REVERTED},0)
           AND (SELECT COUNT(*) FROM candidate_decisions x WHERE x.composition_id=d.composition_id)=1
           AND (SELECT COUNT(*) FROM commits x WHERE x.composition_id=d.composition_id)=1
@@ -1491,7 +1497,7 @@ def replay_cases(db, args):
         AND w.undo=0 AND w.direct_text=0 AND w.paste=0
         AND (SELECT COUNT(*) FROM candidate_decisions x
              WHERE x.composition_id=o.composition_id AND x.commit_id=o.commit_id)=1
-      WHERE o.regular_committed
+      WHERE o.regular_committed AND (:measurement IS NULL OR o.measurement_fingerprint=:measurement)
       ORDER BY o.composition_started_at, o.occurred_at, o.sequence, o.id""", parameters)
     counts = dict(cases=0, text_free_excluded=0, without_evidence=0, without_first_page=0, reverted_excluded=0,
                   reverted_relabelled=0)
@@ -1523,7 +1529,7 @@ def replay_cases(db, args):
                           candidates=candidates, selected_display_index=index, selected_text=selected,
                           committed_text=committed, relabelled=bool(row['reverted']),
                           _replacement_id=row['replacement_id'] if row['reverted'] else None))
-        if args.formal:
+        if track_days:
             cases[-1]['_local_day'] = row['local_day']
     cases, corrections = collapse_replay_corrections(cases, replay_timeline(db, cases))
     counts.update(corrections)
@@ -1531,7 +1537,7 @@ def replay_cases(db, args):
     counts['without_evidence'] = sum(any(c['evidence'] is None for c in case['candidates']) for case in cases)
     generated_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     window = dict(since=args.since, until=args.until)
-    if args.formal:
+    if track_days:
         days = {case.pop('_local_day') for case in cases}
         window.update(days=args.days, until_exclusive=True, days_with_cases=len(days),
                       first_case_day=min(days, default=None), last_case_day=max(days, default=None))
@@ -1545,6 +1551,97 @@ def replay_cases(db, args):
             args.output.unlink(missing_ok=True)
             raise
     return dict(output=str(args.output), header=header)
+
+
+def replay_window(args, *, coverage_only=False):
+    if args.formal:
+        if args.until is None:
+            raise QueryError('--formal requires an exclusive --until YYYY-MM-DD.')
+        args.days = 84
+    _, end = calendar_bounds(args)
+    ready = end <= date.today()
+    if not ready and not coverage_only:
+        scope = '--formal' if args.formal else 'The replay checkpoint'
+        raise QueryError(f'{scope} requires complete days; --until cannot be after today.')
+    return ready
+
+
+@dataclass(frozen=True)
+class ReplayCheckpoint:
+    issue: int
+    candidate: str
+    parameters: tuple
+    pass_rule: str
+    measurement: str
+    days: int
+    until: date
+
+    def __post_init__(self):
+        if (self.issue <= 0 or not self.candidate.strip() or not isinstance(self.parameters, tuple)
+                or not self.pass_rule.strip() or self.measurement.strip() in ('', 'unknown')
+                or self.days <= 0 or type(self.until) is not date):
+            raise QueryError('Declare the candidate issue, frozen rule, measurement and local checkpoint window.')
+
+    def coverage(self, path):
+        return self._run(path, None)
+
+    def score(self, path, rule, *, observe=None):
+        if not callable(rule):
+            raise QueryError('The checkpoint needs a paired scoring rule.')
+        return self._run(path, rule, observe)
+
+    def _run(self, path, rule, observe=None):
+        args = argparse.Namespace(command='replay-cases', since=None, until=timestamp(self.until.isoformat()),
+                                  days=self.days, formal=self.days == 84, measurement=self.measurement,
+                                  kind='chinese', source=None, app=None, config=None, ranking_config=None)
+        ready = replay_window(args, coverage_only=rule is None)
+        with closing(connect(path)) as db:
+            recording = recording_window(db, args)
+            sql, parameters = ctes(args)
+            parameters['measurement'] = self.measurement
+            row = db.execute(sql + '''
+                SELECT COUNT(*) AS regular, COUNT(*) FILTER (WHERE NOT text_captured) AS text_free
+                FROM observations WHERE regular_committed AND measurement_fingerprint=:measurement''',
+                parameters).fetchone()
+            coverage = dict(row, ready=ready, days_with_run=len(recording['days_with_run']),
+                            days_without_run=len(recording['days_without_run']),
+                            days_unknown=len(recording['days_unknown']))
+            if rule is None:
+                return coverage
+            with tempfile.TemporaryDirectory(prefix='inkflow-replay-') as directory:
+                args.output = replay_output(Path(directory) / 'cases.jsonl')
+                with open(os.devnull, 'w') as quiet, redirect_stdout(quiet), redirect_stderr(quiet):
+                    try:
+                        header = replay_cases(db, args)['header']
+                        with args.output.open(encoding='utf-8') as stream:
+                            next(stream)
+                            counts = self._counts(stream, rule, observe)
+                    except (Exception, SystemExit):
+                        raise QueryError('Checkpoint scoring failed. No results were retained.') from None
+            del header['generated_at']
+            return dict(assessment='exploratory', coverage=coverage, replay=header, **counts)
+
+    def _counts(self, stream, rule, observe):
+        counts = {key: dict(cases=0, fixed=0, broken=0) for key in ('all', 'distinct', 'repeat')}
+        seen = set()
+        for line in stream:
+            case = json.loads(line)
+            raw, selected = case['raw_input'], case['selected_text']
+            inputs = case['occurred_at'], raw, case['preceding_context'], case['candidates']
+            picks = rule(*inputs, *self.parameters)
+            if not isinstance(picks, tuple) or len(picks) != 2 or not all(isinstance(p, str) and p for p in picks):
+                raise QueryError('Expected two leading texts.')
+            baseline, proposed = picks
+            pair = raw, selected
+            group = 'repeat' if pair in seen else 'distinct'
+            seen.add(pair)
+            for bucket in (counts['all'], counts[group]):
+                bucket['cases'] += 1
+                bucket['fixed'] += baseline != selected and proposed == selected
+                bucket['broken'] += baseline == selected and proposed != selected
+            if observe is not None:
+                observe(*inputs, selected)
+        return counts
 
 
 def leaves(value, path='$'):
@@ -1628,12 +1725,7 @@ def main(argv=None):
                    'timing': timing, 'replay-cases': replay_cases, 'learning': learning}[args.command]
         if args.command == 'replay-cases':
             if args.formal:
-                if args.until is None:
-                    raise QueryError('--formal requires an exclusive --until YYYY-MM-DD.')
-                args.days = 84
-                _, end = calendar_bounds(args)
-                if end > date.today():
-                    raise QueryError('--formal requires complete days; --until cannot be after today.')
+                replay_window(args)
             args.output = replay_output(args.output)
         if args.input or args.exports_only or args.source:
             if args.exports_only and not args.input:

@@ -2,7 +2,7 @@
 import gzip
 import contextlib
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import io
@@ -159,7 +159,7 @@ def fake_hash(kind, value):
     return hashlib.sha256(f'{kind}:{value}'.encode()).hexdigest()[:32]
 
 
-def replay_fixture(path, starts=None):
+def replay_fixture(path, starts=None, *, checkpoint=False):
     """Decisions for `replay-cases` and the trend buckets, apart from `fixture` so its counts stay put."""
     db = empty_db(path)
     insert(db, 'recording_runs', id='run', started_at=STAMP, status='closed', engine_version='1.17.0',
@@ -222,6 +222,16 @@ def replay_fixture(path, starts=None):
                visited_pages_json='[]', page_history_truncated=0, dropped_page_count=0,
                operations_json=json.dumps(OPS), regular_ranked_selection=regular, matches_custom_phrase=0,
                selected_character_count=selected_count)
+
+    if checkpoint:
+        for cid, choice in [('p1', '开会'), ('p2', '凯会'), ('p3', '开会')]:
+            add(cid, 'kaihui', ['凯会', '开会'], choice, context='他说')
+        add('missing', 'hui', ['辉'], '辉', number=1)
+        add('redacted', 'hui', ['辉'], '辉', text=False)
+        add('boundary', 'hui', ['辉'], '辉', started='2026-09-07T16:00:00.000Z')
+        db.commit()
+        db.close()
+        return
 
     add('r1', 'kaihui', ['凯会', '开会', '开汇'], '开会', natives=[1, 0, 2], first=['开会', '开汇', '凯会'],
         context='他说')
@@ -1103,6 +1113,136 @@ class QueryTests(unittest.TestCase):
                 with self.subTest(args=args):
                     self.run_cli('replay-cases', '--formal', '--output', str(out), *args, success=False)
                     self.assertFalse(out.exists())
+
+    def checkpoint(self, **options):
+        declaration = dict(issue=375, candidate='swap', parameters=(1,), pass_rule='fixed > broken',
+                           measurement='measurement-A', days=2, until=date(2026, 9, 8))
+        return self.quality.ReplayCheckpoint(**{**declaration, **options})
+
+    def test_checkpoint_requires_the_frozen_declaration(self):
+        for key, value in [('issue', 0), ('candidate', ''), ('parameters', None), ('pass_rule', ''),
+                           ('measurement', 'unknown'), ('days', 0), ('until', '2026-09-08')]:
+            with self.subTest(key=key), self.assertRaises(self.quality.QueryError):
+                self.checkpoint(**{key: value})
+
+    def test_checkpoint_waits_for_the_exclusive_local_date_and_rebuilds_controls(self):
+        path = Path(self.temp.name) / 'checkpoint.sqlite3'
+        replay_fixture(path, checkpoint=True)
+        plan = self.checkpoint()
+
+        def swap(occurred_at, raw, context, candidates, slot):
+            self.assertEqual(occurred_at, STAMP)
+            print(raw, context, candidates)
+            return candidates[0]['text'], candidates[slot]['text']
+
+        output = io.StringIO()
+        with utc8(), mock.patch.object(self.quality, 'date', wraps=date) as today:
+            today.today.return_value = date(2026, 9, 7)
+            with mock.patch.object(self.quality, 'replay_cases') as rebuild:
+                coverage = plan.coverage(path)
+                self.assertFalse(coverage['ready'])
+                self.assertEqual(coverage['regular'], 5)
+                self.assertEqual(coverage['text_free'], 1)
+                self.assertEqual(coverage['days_without_run'], 1)
+                with self.assertRaisesRegex(self.quality.QueryError, 'checkpoint'):
+                    plan.score(path, swap)
+                rebuild.assert_not_called()
+            today.today.return_value = plan.until
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                result = plan.score(path, swap)
+                self.assertEqual(plan.score(path, swap), result)
+        self.assertFalse(output.getvalue())
+        self.assertTrue(result['coverage']['ready'])
+        self.assertEqual(result['assessment'], 'exploratory')
+        self.assertEqual(result['replay']['without_first_page'], 1)
+        self.assertEqual(result['replay']['text_free_excluded'], 1)
+        self.assertEqual(result['replay']['window']['days_with_cases'], 1)
+        self.assertEqual(result['all'], dict(cases=3, fixed=2, broken=1))
+        self.assertEqual(result['distinct'], dict(cases=2, fixed=1, broken=1))
+        self.assertEqual(result['repeat'], dict(cases=1, fixed=1, broken=0))
+        for marker in ('kaihui', '他说', '开会', '凯会', 'decision-p1', 'checkpoint.sqlite3', 'jsonl'):
+            self.assertFalse(marker in json.dumps(result, ensure_ascii=False))
+
+    def test_checkpoint_reveals_each_choice_only_after_the_prediction(self):
+        path = Path(self.temp.name) / 'checkpoint.sqlite3'
+        replay_fixture(path, checkpoint=True)
+        plan = self.checkpoint()
+        events = []
+
+        def predict(occurred_at, raw, context, candidates, slot):
+            events.append('predict')
+            return candidates[0]['text'], candidates[slot]['text']
+
+        def observe(occurred_at, raw, context, candidates, selected):
+            events.append('leader' if selected == candidates[0]['text'] else 'runner-up')
+
+        with utc8(), mock.patch.object(self.quality, 'date', wraps=date) as today:
+            today.today.return_value = plan.until
+            plan.score(path, predict, observe=observe)
+        self.assertEqual(events, ['predict', 'runner-up', 'predict', 'leader', 'predict', 'runner-up'])
+
+    def test_checkpoint_cleans_up_the_private_replay_on_success_and_failure(self):
+        path = Path(self.temp.name) / 'checkpoint.sqlite3'
+        replay_fixture(path)
+        plan = self.checkpoint()
+        directories = []
+        rebuild = self.quality.replay_cases
+
+        def inspect_output(db, args):
+            result = rebuild(db, args)
+            directories.append(args.output.parent)
+            self.assertNotIn(ROOT, args.output.parents)
+            self.assertEqual(stat.S_IMODE(args.output.parent.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(args.output.stat().st_mode), 0o600)
+            return result
+
+        def fail(occurred_at, raw, context, candidates, slot):
+            print(candidates, file=sys.stderr)
+            raise ValueError(raw)
+
+        def unchanged(occurred_at, raw, context, candidates, slot):
+            return candidates[0]['text'], candidates[0]['text']
+
+        errors = io.StringIO()
+        with utc8(), mock.patch.object(self.quality, 'replay_cases', inspect_output):
+            with mock.patch.object(self.quality, 'date', wraps=date) as today:
+                today.today.return_value = plan.until
+                result = plan.score(path, unchanged)
+                self.assertEqual(result['all'], dict(cases=4, fixed=0, broken=0))
+                self.assertEqual(result['replay']['without_evidence'], 2)
+                with contextlib.redirect_stderr(errors), self.assertRaises(self.quality.QueryError) as raised:
+                    plan.score(path, fail)
+        self.assertFalse(errors.getvalue())
+        self.assertFalse('kaihui' in str(raised.exception))
+        self.assertEqual(len(directories), 2)
+        self.assertTrue(all(not directory.exists() for directory in directories))
+
+    def test_checkpoint_separates_measurements_and_accounts_for_corrections(self):
+        path = Path(self.temp.name) / 'checkpoint.sqlite3'
+        retype_fixture(path)
+        with sqlite3.connect(path) as db:
+            insert(db, 'config_revisions', id='rev2', fingerprint='other', created_at=STAMP,
+                   applied_config_json='{}', build_metadata_json='{}', engine_version='1.17.0',
+                   metric_rule_version=1, measurement_fingerprint='measurement-B')
+            db.execute("UPDATE candidate_decisions SET config_revision_id='rev2' WHERE composition_id='kept'")
+
+        def unchanged(occurred_at, raw, context, candidates, slot):
+            return candidates[0]['text'], candidates[0]['text']
+
+        first = self.checkpoint(days=84)
+        second = self.checkpoint(measurement='measurement-B')
+        with utc8(), mock.patch.object(self.quality, 'date', wraps=date) as today:
+            today.today.return_value = first.until
+            result = first.score(path, unchanged)
+            other = second.score(path, unchanged)
+        self.assertEqual(result['assessment'], 'exploratory')
+        self.assertEqual(result['all']['cases'], 11)
+        self.assertEqual(result['replay']['window']['days'], 84)
+        self.assertEqual(result['replay']['reverted_excluded'], 9)
+        self.assertEqual(result['replay']['reverted_relabelled'], 3)
+        self.assertEqual(result['replay']['correction_attempts_collapsed'], 3)
+        self.assertEqual(other['all']['cases'], 1)
+        self.assertEqual(other['replay']['reverted_excluded'], 0)
 
     def test_routine_trend_still_defaults_to_28_days(self):
         with utc():
