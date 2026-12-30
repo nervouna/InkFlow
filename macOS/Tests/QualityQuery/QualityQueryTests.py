@@ -1220,7 +1220,7 @@ class QueryTests(unittest.TestCase):
     def test_checkpoint_separates_measurements_and_accounts_for_corrections(self):
         path = Path(self.temp.name) / 'checkpoint.sqlite3'
         retype_fixture(path)
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             insert(db, 'config_revisions', id='rev2', fingerprint='other', created_at=STAMP,
                    applied_config_json='{}', build_metadata_json='{}', engine_version='1.17.0',
                    metric_rule_version=1, measurement_fingerprint='measurement-B')
