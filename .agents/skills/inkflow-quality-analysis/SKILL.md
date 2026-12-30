@@ -43,6 +43,23 @@ Choose a new file outside the repository. It contains typed text. Delete it afte
 days with cases and first and last case dates. A day without cases need not indicate missing history.
 Treat partial history as exploratory. For exploration, omit `--formal` and optionally set `--since` and `--until`.
 
+## Diagnostic checkpoints
+
+Before the window, record the candidate and baseline revisions, frozen parameters, device, measurement fingerprint,
+local dates and pass rule in the candidate issue. Use `quality.ReplayCheckpoint` from the scripts directory with
+`issue` (number), `candidate`, `parameters` (tuple of frozen arguments), `pass_rule`, `measurement`, `days` and
+`until` (exclusive local `datetime.date`). Use one retained local database per device. Between checkpoints report
+only `plan.coverage(db_path)` to #327. Readiness refers to the calendar. Text-free decisions and gaps stay separate.
+
+On or after the declared date, call `plan.score(db_path, rule)`. The trusted offline function
+`rule(occurred_at, raw_input, preceding_context, candidates, *parameters)` returns the baseline and proposed
+leading texts as a tuple for every list. Keep both unchanged when the rule does not apply. For history, pass
+`observe=callback` to score. It receives the same four inputs followed by the selected text only after scoring that
+decision. Start each run with fresh in-memory state. Neither callback may log, save or transmit inputs. The helper
+rebuilds a private replay and removes it on exit. Report only aggregate coverage, exclusions and paired counts.
+`distinct` uses the first observation of each (raw input, selected text) pair in the window. `repeat` counts later
+ones. Checkpoints are exploratory even at 84 days. Use the independent formal replay above for release.
+
 ## Other questions
 
 | Task | Command and evidence |
