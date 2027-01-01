@@ -682,6 +682,7 @@ final class IFSettingsWindowController: NSWindowController, NSWindowDelegate {
     }()
     var dictionaries: IFDictionaryCoordinator?
     var updaterAccess: IFUpdaterAccess?
+    lazy var feedbackReporter = FeedbackReporter.live
 
     func windowWillClose(_ notification: Notification) {
         dictionaries?.presentationClosed()
@@ -709,7 +710,8 @@ final class IFSettingsWindowController: NSWindowController, NSWindowDelegate {
         window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
         window.isReleasedWhenClosed = false
         window.contentViewController = SettingsHostingController(rootView: SettingsView(
-            settings: settings, dictionaries: dictionaries, updaterAccess: updaterAccess
+            settings: settings, dictionaries: dictionaries, updaterAccess: updaterAccess,
+            feedbackReporter: feedbackReporter
         ))
         window.setContentSize(NSSize(width: 700, height: 600))
         self.window = window

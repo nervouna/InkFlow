@@ -50,7 +50,7 @@ struct FeedbackSettingsView: View {
             if reporter.open(report) {
                 statusMessage = report.notice
             } else {
-                statusMessage = "无法打开 GitHub，请检查默认浏览器设置后重试。"
+                statusMessage = FeedbackReporter.openFailure
             }
         }
     }
