@@ -3,6 +3,8 @@ import Foundation
 
 @MainActor
 final class Playback {
+    enum Failure: Error { case localTimeout }
+
     typealias Partial = @Sendable (String) async -> Void
     typealias Recognize = @Sendable (AsyncStream<Data>, @escaping Partial) async throws -> String
 
@@ -11,7 +13,7 @@ final class Playback {
     private let insert: (String) -> Void
     private let preview: (String) -> Void
     private let channel: Channel?
-    private var pending = Set<SentenceID>()
+    private var awaitingReply = Set<SentenceID>()
     private var workers: [Task<Void, Never>] = []
     private let completion = AsyncStream<Void>.makeStream()
     private let count: Int
@@ -83,7 +85,7 @@ final class Playback {
         let frames = pcm.count / 2
         guard let id = decisions.begin(frames: frames, digest: digest) else { throw Mailbox.Failure.full }
         current = id
-        pending.insert(id)
+        if id.route != .apple { awaitingReply.insert(id) }
         report.samples.append(Sample(began: began))
         preview("第 \(id.number + 1) 句，共 \(count) 句")
         let capacity = Handoff.maxFrames / Handoff.chunkFrames
@@ -123,8 +125,7 @@ final class Playback {
             workers.append(Task {
                 try? await Task.sleep(for: .seconds(3))
                 if !Task.isCancelled, report.samples[id.number].local == nil {
-                    failure = CocoaError(.userCancelled)
-                    cancel()
+                    fail(Failure.localTimeout, at: id)
                 }
             })
         }
@@ -145,10 +146,16 @@ final class Playback {
                 guard activeDocument() != nil else { return }
                 finalized(text, id: id)
             } catch {
-                if !Task.isCancelled { failure = error }
-                cancel()
+                fail(error, at: id)
             }
         })
+    }
+
+    private func fail(_ error: Error, at id: SentenceID) {
+        guard !Task.isCancelled, activeDocument() != nil else { return }
+        failure = error
+        drain(failedAt: id.number)
+        cancel()
     }
 
     private func show(_ text: String, id: SentenceID) {
@@ -162,7 +169,7 @@ final class Playback {
         report.samples[id.number].local = now
         decisions.local(text, id: id, now: now)
         drain()
-        if pending.contains(id), id.route != .apple {
+        if awaitingReply.contains(id) {
             workers.append(Task {
                 try? await Task.sleep(for: .seconds(max(0, now + Handoff.budget - Handoff.now)))
                 if !Task.isCancelled { drain() }
@@ -172,10 +179,11 @@ final class Playback {
 
     private func readReplies() async {
         guard let channel else { return }
-        for id in pending {
+        for id in awaitingReply {
             guard let reply = try? await channel.response(id),
-                  activeDocument() != nil, pending.contains(id) else { continue }
+                  activeDocument() != nil, awaitingReply.contains(id) else { continue }
             if decisions.receive(reply, now: Handoff.now) {
+                awaitingReply.remove(id)
                 drain()
             } else {
                 report.rejected += 1
@@ -183,10 +191,11 @@ final class Playback {
         }
     }
 
-    private func drain() {
-        while let document = activeDocument(), let choice = decisions.take(document: document, now: Handoff.now) {
+    private func drain(failedAt: Int? = nil) {
+        while let document = activeDocument(),
+              let choice = decisions.take(document: document, now: Handoff.now, failedAt: failedAt) {
             let index = choice.id.number
-            pending.remove(choice.id)
+            awaitingReply.remove(choice.id)
             if let reply = choice.reply {
                 report.samples[index].received = reply.received
                 report.samples[index].started = reply.started
@@ -197,7 +206,7 @@ final class Playback {
                 } else {
                     report.samples[index].consumed = Handoff.now
                 }
-            } else if choice.id.route != .apple, !report.samples[index].transportFailed {
+            } else if failedAt == nil, choice.id.route != .apple, !report.samples[index].transportFailed {
                 report.samples[index].timedOut = true
             }
             if let channel, choice.id.route != .apple {

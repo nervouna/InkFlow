@@ -134,10 +134,13 @@ struct Mailbox: Sendable {
     }
 
     func cancel(_ session: UUID) throws {
-        try coordinate { state, now in
-            guard state.sessions[session] != nil || state.sessions.count < 256 else { throw Failure.full }
-            state.sessions[session] = Session(updated: now, highest: .max)
-            state.envelopes.removeAll { $0.id.session == session }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let marker = directory.appendingPathComponent(session.uuidString + ".stop")
+        try Data().write(to: marker, options: .completeFileProtection)
+        do {
+            try sweep()
+        } catch Failure.busy {
+            return
         }
     }
 
@@ -192,6 +195,14 @@ struct Mailbox: Sendable {
         let earliest = now.addingTimeInterval(-Handoff.lifetime)
         state.sessions = state.sessions.filter { $0.value.updated > earliest && $0.value.updated <= now }
         state.envelopes.removeAll { $0.created <= earliest || $0.created > now }
+        let entries = try files.contentsOfDirectory(atPath: directory.path)
+        for name in entries where name.hasSuffix(".stop") {
+            guard let session = UUID(uuidString: String(name.dropLast(5))) else { continue }
+            state.envelopes.removeAll { $0.id.session == session }
+            if state.sessions[session] != nil || state.sessions.count < 256 {
+                state.sessions[session] = Session(updated: now, highest: .max)
+            }
+        }
         let result = Result { try operation(&state, now) }
         if previous != state {
             let encoded = try PropertyListEncoder().encode(state)
@@ -200,7 +211,7 @@ struct Mailbox: Sendable {
             try sealed.write(to: index, options: [.atomic, .completeFileProtection])
         }
         let keep = Set(state.envelopes.filter { $0.reply == nil }.map { audio($0.id).lastPathComponent })
-        for name in try files.contentsOfDirectory(atPath: directory.path) {
+        for name in entries {
             if name == index.lastPathComponent || keep.contains(name) { continue }
             try files.removeItem(at: directory.appendingPathComponent(name))
         }

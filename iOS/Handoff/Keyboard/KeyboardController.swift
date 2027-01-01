@@ -159,7 +159,7 @@ class KeyboardController: UIInputViewController {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                if error is ApplePass.Failure {
+                if error is ApplePass.Failure || error is Playback.Failure {
                     status.text = "本地识别不可用，请检查普通话资源或切换到传输"
                 } else {
                     status.text = "测试已停止，请检查样本与共享权限"

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 @MainActor
 enum PlaybackTests {
@@ -31,6 +32,9 @@ enum PlaybackTests {
         let channel = Channel(root: root)
         try await absent(channel)
         try await interruptions(channel)
+        try await failedNextSentence(channel)
+        try await delayedFinal(channel)
+        print("PASS finalized prefix survives the next failure and delayed local finals do not double-count replies")
         try await missingModel(channel)
         try await roundTrips(channel, root: root)
         let report = try await channel.load()
@@ -73,6 +77,46 @@ enum PlaybackTests {
             precondition(remaining.isEmpty)
         }
         print("PASS cancellation, access loss and replaced document stop insertion")
+    }
+
+    private static func failedNextSentence(_ channel: Channel) async throws {
+        let sequence = Mutex(0)
+        let control: Playback.Recognize = { chunks, partial in
+            let index = sequence.withLock { value in
+                value += 1
+                return value
+            }
+            if index == 2 {
+                try await Task.sleep(for: .milliseconds(75))
+                throw ApplePass.Failure.unavailable
+            }
+            return try await local(chunks, partial)
+        }
+        let host = Host()
+        let playback = host.player(.paired, count: 2, channel: channel)
+        do {
+            _ = try await playback.play(sample, recognize: control)
+            preconditionFailure("Missing recognition error")
+        } catch ApplePass.Failure.unavailable {}
+        precondition(host.issued == ["local"])
+        let report = try await channel.load()
+        precondition(report?.timeouts == 0 && report?.cancelled == true)
+    }
+
+    private static func delayedFinal(_ channel: Channel) async throws {
+        let responder = Responder(channel: channel, recognize: { _ in "peer" },
+                                  backgroundStart: { nil }, status: { _ in })
+        let listener = Task { await responder.listen() }
+        defer { listener.cancel() }
+        let host = Host()
+        let slow: Playback.Recognize = { chunks, partial in
+            let text = try await local(chunks, partial)
+            try await Task.sleep(for: .milliseconds(205))
+            return text
+        }
+        let result = try await host.player(.paired, count: 8, channel: channel).play(sample, recognize: slow)
+        precondition(host.issued == Array(repeating: "peer", count: 8))
+        precondition(result.rejected == 0 && result.replies == 8)
     }
 
     private static func missingModel(_ channel: Channel) async throws {

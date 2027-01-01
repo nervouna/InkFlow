@@ -52,13 +52,17 @@ struct Decisions {
         return true
     }
 
-    mutating func take(document current: UUID?, now: Double) -> Choice? {
+    mutating func take(document current: UUID?, now: Double, failedAt: Int? = nil) -> Choice? {
         guard current == document else {
             cancel()
             return nil
         }
         guard let item = queue.first, let local = item.local, let deadline = item.deadline else { return nil }
-        guard route == .apple || item.reply != nil || now >= deadline else { return nil }
+        if let failedAt {
+            guard item.id.number < failedAt else { return nil }
+        } else if route != .apple, item.reply == nil, now < deadline {
+            return nil
+        }
         queue.removeFirst()
         return Choice(id: item.id, text: item.reply?.text ?? local, reply: item.reply)
     }

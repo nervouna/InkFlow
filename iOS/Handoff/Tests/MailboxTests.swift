@@ -194,11 +194,25 @@ enum MailboxTests {
     }
 
     private static func suspendedWriter(_ root: URL) throws {
+        let box = Mailbox(root: root)
+        let id = SentenceID(session: UUID(), number: 0)
+        try box.begin(id)
+        try box.append(chunk, index: 0, to: id)
+        try box.finish(id, frames: Handoff.chunkFrames, sent: Handoff.now)
+        let ready = try box.pending()[0]
         let directory = root.appendingPathComponent("Mailbox")
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
         precondition(fd >= 0)
         defer { close(fd) }
         precondition(flock(fd, LOCK_EX | LOCK_NB) == 0)
         try reject(.busy) { try Mailbox(root: root).sweep() }
+        try box.cancel(id.session)
+        check(flock(fd, LOCK_UN) == 0)
+        let fresh = Mailbox(root: root)
+        try check(fresh.pending().isEmpty)
+        try reject { try fresh.publish(answer(ready)) }
+        try reject { try fresh.begin(SentenceID(session: id.session, number: 1)) }
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        check(files == ["Index"])
     }
 }
