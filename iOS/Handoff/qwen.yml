@@ -1,0 +1,24 @@
+name: HandoffLocal
+include: [project.yml]
+options:
+  deploymentTarget:
+    iOS: "27.0"
+targets:
+  Handoff:
+    dependencies:
+      - target: HandoffDecoder
+  HandoffDecoder:
+    type: framework
+    platform: iOS
+    sources:
+      - Decoder
+      - path: ${SPIKE_389}/Sources/Optimization.swift
+      - path: ${SPIKE_389}/.build/roundtable-demo/Kit/Sources/RoundtableKit
+        includes: [CoreAIRun.swift, Mel.swift, QwenASR.swift, Transcriber.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.handoff.decoder
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
