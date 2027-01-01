@@ -95,6 +95,9 @@ private struct Dashboard: View {
             if report.route != .probe {
                 LabeledContent("句尾到本地终稿", value: report.timings(\.end, \.local))
             }
+            if report.route == .paired {
+                LabeledContent("本地终稿到上屏请求", value: report.timings(\.local, \.issued))
+            }
             LabeledContent("句尾到请求上屏", value: report.timings(\.end, \.issued))
         }
         .font(.subheadline.monospacedDigit())

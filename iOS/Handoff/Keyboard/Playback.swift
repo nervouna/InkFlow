@@ -14,6 +14,7 @@ final class Playback {
     private let preview: (String) -> Void
     private let channel: Channel?
     private var awaitingReply = Set<SentenceID>()
+    private var timers: [SentenceID: DispatchSourceTimer] = [:]
     private var workers: [Task<Void, Never>] = []
     private let completion = AsyncStream<Void>.makeStream()
     private let count: Int
@@ -38,6 +39,8 @@ final class Playback {
         decisions.cancel()
         report.cancelled = true
         workers.forEach { $0.cancel() }
+        timers.values.forEach { $0.cancel() }
+        timers.removeAll()
         completion.continuation.finish()
     }
 
@@ -169,12 +172,21 @@ final class Playback {
         report.samples[id.number].local = now
         decisions.local(text, id: id, now: now)
         drain()
-        if awaitingReply.contains(id) {
-            workers.append(Task {
-                try? await Task.sleep(for: .seconds(max(0, now + Handoff.budget - Handoff.now)))
-                if !Task.isCancelled { drain() }
-            })
+        guard awaitingReply.contains(id) else { return }
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        timers[id] = timer
+        let deadline = now + Handoff.budget
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let remaining = deadline - Handoff.now
+            if remaining > 0 {
+                timers[id]?.schedule(deadline: .now() + remaining)
+            } else {
+                drain()
+            }
         }
+        timer.schedule(deadline: .now() + max(0, deadline - Handoff.now))
+        timer.activate()
     }
 
     private func readReplies() async {
@@ -195,6 +207,7 @@ final class Playback {
         while let document = activeDocument(),
               let choice = decisions.take(document: document, now: Handoff.now, failedAt: failedAt) {
             let index = choice.id.number
+            timers.removeValue(forKey: choice.id)?.cancel()
             awaitingReply.remove(choice.id)
             if let reply = choice.reply {
                 report.samples[index].received = reply.received
