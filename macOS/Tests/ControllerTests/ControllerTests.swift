@@ -63,6 +63,7 @@ struct ControllerTests {
         closingParentheses(settings: isolated.settings)
         try documentContext(settings: isolated.settings)
         runCases(settings: isolated.settings)
+        feedbackMenu(settings: isolated.settings)
         inputSettings(settings: isolated.settings)
         leftShiftSwitching(settings: isolated.settings)
         controlShortcuts(settings: isolated.settings)
@@ -201,6 +202,40 @@ struct ControllerTests {
             check(!messages.contains(sentinel), "Input diagnostics must never retain input or document content")
         }
         print("PASS input lifecycle diagnostics: arrival/completion, reentrant reactivation, unavailable gate, handled refresh delivery")
+    }
+
+    @MainActor static func feedbackMenu(settings: IFSettings) {
+        let client = RecordingClient()
+        let controller = InkFlowInputController(server: nil, delegate: nil, client: client,
+            settings: settings, settingsWindow: IFSettingsWindowController(settings: settings))!
+        check(controller.handle(keyEvent(0, "n"), client: client))
+        let before = controller.engine!.snapshot()
+        check(!before.preedit.isEmpty)
+        client.mutations.removeAll()
+        let menu = controller.menu()!
+        let feedbackItems = menu.items.filter { $0.title == "反馈问题…" }
+        check(feedbackItems.count == 1, "Expose feedback exactly once on the input-source menu")
+        let feedback = feedbackItems[0]
+        check(feedback.isEnabled && feedback.keyEquivalent.isEmpty)
+        check(controller.settingsWindow.window == nil, "The feedback fixture starts without a Settings window")
+        var opened: [URL] = []
+        let reporter = FeedbackReporter(
+            metadata: FeedbackMetadata(version: "1", build: "2", operatingSystem: "test"),
+            readSecureInput: { true },
+            collectLogs: { preconditionFailure("The menu must never collect logs") },
+            openURL: { url in
+                opened.append(url)
+                return true
+            }
+        )
+        controller.settingsWindow.feedbackReporter = reporter
+        check(feedback.target === controller)
+        controller.doCommand(by: feedback.action, command: [kIMKCommandMenuItemName: feedback])
+        check(opened == [reporter.prepareWithoutLogs().url], "Menu opens the default Settings report exactly once")
+        check(controller.settingsWindow.window == nil, "Menu feedback must not open Settings")
+        check(controller.engine!.snapshot() == before, "Feedback must leave the composition alone")
+        check(client.mutations.isEmpty, "Feedback must not touch the client")
+        print("PASS feedback menu: IMK dispatch opens the default report once without logs or Settings")
     }
 
     @MainActor static func inputSettings(settings: IFSettings) {

@@ -79,6 +79,7 @@ struct FeedbackReporter: Sendable {
     typealias URLOpener = @MainActor @Sendable (URL) -> Bool
     typealias SecureInputReader = @Sendable () -> Bool
 
+    static let openFailure = "无法打开 GitHub，请检查默认浏览器设置后重试。"
     private static let issueTitle = "墨流问题反馈"
     private static let truncationMarker = "日志已截断，只保留最新内容。"
     private let metadata: FeedbackMetadata
@@ -101,11 +102,13 @@ struct FeedbackReporter: Sendable {
         NSWorkspace.shared.open(url)
     }
 
+    func prepareWithoutLogs() -> FeedbackReportResult {
+        FeedbackReportResult(url: issueURL(body: makeBaseBody()), notice: nil)
+    }
+
     func prepare(includeLogs: Bool) async -> FeedbackReportResult {
-        let baseBody = makeBaseBody(secureInput: readSecureInput())
-        guard includeLogs else {
-            return FeedbackReportResult(url: issueURL(body: baseBody), notice: nil)
-        }
+        guard includeLogs else { return prepareWithoutLogs() }
+        let baseBody = makeBaseBody()
         do {
             return report(including: try await collectLogs(), baseBody: baseBody)
         } catch {
@@ -122,7 +125,7 @@ struct FeedbackReporter: Sendable {
         openURL(report.url)
     }
 
-    private func makeBaseBody(secureInput: Bool) -> String {
+    private func makeBaseBody() -> String {
         """
         请描述遇到的问题、发生前的操作，以及能否稳定复现：
 
@@ -130,7 +133,7 @@ struct FeedbackReporter: Sendable {
         ## 环境
         - 墨流版本：\(metadata.version) (\(metadata.build))
         - macOS：\(metadata.operatingSystem)
-        - 安全输入：\(secureInput ? "开启" : "关闭")
+        - 安全输入：\(readSecureInput() ? "开启" : "关闭")
         """
     }
 

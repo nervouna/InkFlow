@@ -143,6 +143,8 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
             let checkForUpdates = menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
             checkForUpdates.target = self
             checkForUpdates.isEnabled = settingsWindow.updaterAccess?.canCheckForUpdates ?? false
+            let feedback = menu.addItem(withTitle: "反馈问题…", action: #selector(reportProblem(_:)), keyEquivalent: "")
+            feedback.target = self
             menu.addItem(withTitle: "打开设置", action: #selector(showPreferences(_:)), keyEquivalent: "").target = self
             ai.addMenuItem(to: menu, target: self, action: #selector(toggleSmartPrediction(_:)))
             for item in menu.items where !item.isSeparatorItem { item.indentationLevel = 0 }
@@ -153,6 +155,16 @@ class IFInputControllerShell: IMKInputController, @unchecked Sendable {
 
     nonisolated override func showPreferences(_ sender: Any!) {
         MainActor.assumeIsolated { settingsWindow.present() }
+    }
+
+    @objc nonisolated func reportProblem(_ sender: Any?) {
+        MainActor.assumeIsolated {
+            let reporter = settingsWindow.feedbackReporter
+            guard !reporter.open(reporter.prepareWithoutLogs()) else { return }
+            let alert = NSAlert()
+            alert.messageText = FeedbackReporter.openFailure
+            alert.runModal()
+        }
     }
 
     @objc nonisolated func checkForUpdates(_ sender: Any?) {
