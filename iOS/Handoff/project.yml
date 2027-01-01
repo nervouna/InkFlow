@@ -1,0 +1,97 @@
+name: Handoff
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: T7976FL2LP
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+targets:
+  Handoff:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.handoff
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_CFBundleDisplayName: 墨流传输实验
+        CODE_SIGN_ENTITLEMENTS: Group.entitlements
+    dependencies:
+      - target: HandoffKeyboard
+  HandoffKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Keyboard
+      - Shared
+      - path: .build/fixture.pcm
+        buildPhase: resources
+    info:
+      path: Generated/Keyboard.plist
+      properties:
+        CFBundleDisplayName: 墨流实验键盘
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSSpeechRecognitionUsageDescription: 在本机识别合成测试音频，比较键盘与伴侣的延迟。
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: HandoffKeyboardController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hans
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.handoff.keyboard
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: Group.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+  HandoffHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.handoff-host
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_CFBundleDisplayName: 墨流输入测试
+  InterfaceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - InterfaceTests
+      - Keyboard
+      - Shared
+      - App/Responder.swift
+      - path: .build/fixture.pcm
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.damao.inkflow.handoff-host.tests
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: HandoffHost
+schemes:
+  HandoffChecks:
+    build:
+      targets:
+        HandoffHost: all
+        InterfaceTests: [test]
+    test:
+      targets: [InterfaceTests]
+  Handoff:
+    build:
+      targets:
+        Handoff: all
+        HandoffHost: all
+    run:
+      executable: Handoff
